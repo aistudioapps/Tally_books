@@ -83,5 +83,105 @@ services:
       GOTRUE_EXTERNAL_PHONE_ENABLED: "false"
       GOTRUE_LOG_LEVEL: warn
 
+  # ---- Profile `mail` (D-062): e-mail sign-up, confirmation and password reset, tested for real -------------------------
+  # Two NEW services, started by `pnpm db:up` (which passes `--profile mail`) and stopped by `pnpm db:down`. Nothing above
+  # changes: `db` and `auth` keep exactly the configuration they had (the default local stack stays invite-only, and
+  # tests/db/auth.test.ts asserts that). LOCAL AND CI ONLY: both are published on 127.0.0.1 and nothing leaves the machine.
+
+  mailsink:
+    # node:24-bookworm-slim (image created 2026-12-01; older than the 7-day rule at adoption on 2026-12-08)
+    image: node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
+    profiles: ["mail"]
+    restart: "no"
+    command: ["node", "/app/server.mjs"]
+    user: node
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    ports:
+      # HTTP API for tests: GET/DELETE /messages and the e-mail templates for the Auth server.
+      - "127.0.0.1:8025:8025"
+      # SMTP, so the application's own mail module can be tried against it from the host (no AUTH, no TLS: local only).
+      - "127.0.0.1:1025:1025"
+    environment:
+      SINK_SMTP_PORT: "1025"
+      SINK_HTTP_PORT: "8025"
+      SINK_TEMPLATES_DIR: /templates
+    volumes:
+      - ./mailsink/server.mjs:/app/server.mjs:ro
+      # The same two templates the owner pastes into the hosted dashboard (docs/runbooks/auth-email-templates).
+      - ../../docs/runbooks/auth-email-templates:/templates:ro
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:8025/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))",
+        ]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+      start_period: 2s
+
+  auth-signup:
+    # The SAME GoTrue image, database and JWT secret as `auth`, with sign-up ENABLED and e-mail confirmation REQUIRED
+    # (GOTRUE_MAILER_AUTOCONFIRM=false), sending through the mail sink. It listens on 127.0.0.1:54323; the default
+    # `auth` on 54321 is untouched. Only the integration tests (tests/db/email-signup.test.ts) talk to it.
+    image: supabase/gotrue:v2.198.0@sha256:ba8c0c82c574756c835c696df2a2c698020cc408a42034013d3712e34de7964d
+    profiles: ["mail"]
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+      mailsink:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:54323:9999"
+    environment:
+      GOTRUE_API_HOST: 0.0.0.0
+      GOTRUE_API_PORT: "9999"
+      API_EXTERNAL_URL: http://127.0.0.1:54323
+      GOTRUE_SITE_URL: http://localhost:3000
+      GOTRUE_URI_ALLOW_LIST: "http://localhost:3000/**,http://127.0.0.1:3000/**,http://localhost:3210/**"
+
+      GOTRUE_DB_DRIVER: postgres
+      GOTRUE_DB_DATABASE_URL: postgres://supabase_auth_admin:${POSTGRES_PASSWORD}@db:5432/postgres
+      GOTRUE_DB_NAMESPACE: auth
+
+      GOTRUE_JWT_SECRET: ${GOTRUE_JWT_SECRET:?run `pnpm db:env` first}
+      GOTRUE_JWT_EXP: "3600"
+      GOTRUE_JWT_AUD: authenticated
+      GOTRUE_JWT_DEFAULT_GROUP_NAME: authenticated
+
+      # What differs from `auth`: people may sign up, and an address must be CONFIRMED by e-mail before it can sign in.
+      GOTRUE_DISABLE_SIGNUP: "false"
+      GOTRUE_MAILER_AUTOCONFIRM: "false"
+      GOTRUE_EXTERNAL_EMAIL_ENABLED: "true"
+      # Everything else matches `auth` (SD-10, SD-11): no anonymous users, password length 12, refresh-token rotation.
+      GOTRUE_EXTERNAL_ANONYMOUS_USERS_ENABLED: "false"
+      GOTRUE_PASSWORD_MIN_LENGTH: "12"
+      GOTRUE_SECURITY_REFRESH_TOKEN_ROTATION_ENABLED: "true"
+      GOTRUE_SECURITY_REFRESH_TOKEN_REUSE_INTERVAL: "10"
+      GOTRUE_RATE_LIMIT_EMAIL_SENT: "200"
+      GOTRUE_RATE_LIMIT_TOKEN_REFRESH: "60"
+      GOTRUE_RATE_LIMIT_VERIFY: "100"
+      GOTRUE_RATE_LIMIT_ANONYMOUS_USERS: "0"
+      GOTRUE_MFA_TOTP_ENROLL_ENABLED: "true"
+      GOTRUE_MFA_TOTP_VERIFY_ENABLED: "true"
+      GOTRUE_MFA_MAX_ENROLLED_FACTORS: "4"
+      GOTRUE_EXTERNAL_PHONE_ENABLED: "false"
+      GOTRUE_LOG_LEVEL: warn
+
+      # E-mail goes to the mail sink on the compose network; the templates are the owner's own files (token-hash links).
+      GOTRUE_SMTP_HOST: mailsink
+      GOTRUE_SMTP_PORT: "1025"
+      GOTRUE_SMTP_ADMIN_EMAIL: no-reply@khata.test
+      GOTRUE_SMTP_SENDER_NAME: Khata Grid
+      GOTRUE_MAILER_SUBJECTS_CONFIRMATION: Confirm your Khata Grid account
+      GOTRUE_MAILER_SUBJECTS_RECOVERY: Reset your Khata Grid password
+      GOTRUE_MAILER_TEMPLATES_CONFIRMATION: http://mailsink:8025/templates/confirmation.html
+      GOTRUE_MAILER_TEMPLATES_RECOVERY: http://mailsink:8025/templates/recovery.html
+
 volumes:
   khata_db_data:

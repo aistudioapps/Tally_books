@@ -16,6 +16,10 @@ export const COMPOSE_FILE = path.join(LOCAL_DIR, "compose.yaml");
 export const DB_HOST = "127.0.0.1";
 export const DB_PORT = 54322;
 export const AUTH_URL = "http://127.0.0.1:54321";
+/** Profile `mail` (D-062): a SECOND Auth server (sign-up enabled, e-mail confirmation required) and a local mail sink. */
+export const AUTH_SIGNUP_URL = "http://127.0.0.1:54323";
+export const MAILSINK_URL = "http://127.0.0.1:8025";
+export const MAILSINK_SMTP_PORT = 1025;
 export const DB_NAME = "postgres";
 
 /** A throwaway database name may be chosen through KHATA_DB_NAME (used only by the rebuild test). */

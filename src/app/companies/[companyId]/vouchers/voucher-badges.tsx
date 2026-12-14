@@ -10,12 +10,15 @@ export function VoucherBadges({
   reversedBy,
   reverses,
   replaces,
+  isYearEndClosing = false,
   className,
 }: {
   status: VoucherStatus;
   reversedBy: VoucherRef | null;
   reverses: VoucherRef | null;
   replaces: VoucherRef | null;
+  /** The year-end closing journal (or its reversal) of a company that closes years to reserves (D-061). */
+  isYearEndClosing?: boolean;
   /** Layout hook: a table row keeps the badges on one line (`flex-nowrap`); elsewhere they wrap. */
   className?: string;
 }) {
@@ -25,6 +28,7 @@ export function VoucherBadges({
       {reversedBy ? <Badge variant="warning">Reversed</Badge> : null}
       {reverses ? <Badge variant="info">Reversal of {reverses.number ?? "a voucher"}</Badge> : null}
       {replaces ? <Badge variant="info">Replacement</Badge> : null}
+      {isYearEndClosing ? <Badge variant="info">Year-end closing</Badge> : null}
     </div>
   );
 }

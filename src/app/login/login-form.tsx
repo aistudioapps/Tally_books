@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useActionState } from "react";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -9,7 +10,7 @@ import { signInAction, type LoginState } from "./actions";
 
 const INITIAL: LoginState = { error: null };
 
-export function LoginForm({ next }: { next: string }) {
+export function LoginForm({ next, showForgotPassword = false }: { next: string; showForgotPassword?: boolean }) {
   const [state, formAction, pending] = useActionState(signInAction, INITIAL);
   return (
     <form action={formAction} className="space-y-4" noValidate>
@@ -27,6 +28,13 @@ export function LoginForm({ next }: { next: string }) {
           className="h-11 sm:h-10"
         />
       </Field>
+      {showForgotPassword ? (
+        <p className="text-[13px]">
+          <Link href="/forgot-password" className="text-primary font-medium underline underline-offset-2">
+            Forgot your password?
+          </Link>
+        </p>
+      ) : null}
       {state.error ? (
         <Alert variant="error" role="alert">
           {state.error}

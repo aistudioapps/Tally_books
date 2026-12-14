@@ -36,6 +36,8 @@ describe("repository hygiene (case-insensitive, name-based)", () => {
     "prod.dump",
     "data/books.sqlite3",
     "dump.sql.gz",
+    "khata-grid-hosted-20261209T000000Z.kgbak",
+    "backups/hosted/copy.KGBAK",
     "exports/ledger.XLSX",
     "report.csv",
     "node_modules/x/index.js",

@@ -1,148 +1,137 @@
-"use client";
-
 import type { ReactNode } from "react";
-import { Badge } from "@/components/ui/badge";
-import { DataTable, type Column, type SortState } from "@/components/ui/data-table";
+import { DataTableView, type Column } from "@/components/ui/data-table";
+import { describeEvent, formatAmountText, formatIst, type AuditRecord, type DescribedEvent } from "@/modules/audit";
 
-/** One audit event as the page hands it over (plain data: this component renders it, the server decided what it may see). */
-export interface AuditRow {
-  id: string;
-  /** "2026-11-30 14:05:09 UTC" */
-  at: string;
-  /** The first characters of the actor's id, or `null` for the system. */
-  actor: string | null;
-  entityType: string;
-  action: string;
-  /** Names of the columns that changed (updates only): never values. */
-  changed: string[];
+/** One row ready to print: the record (for the technical facts) and its description (who, what, amount, details). */
+interface Row {
+  record: AuditRecord;
+  event: DescribedEvent;
 }
 
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
-/** "2026-11-30 14:05:09 UTC" -> date "30 Nov 2026", time "14:05:09 UTC". Pure string work; anything else is shown as is. */
-function readableTime(at: string): { date: string; time: string | null; iso: string | null } {
-  const m = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}:\d{2}:\d{2}) UTC$/.exec(at);
-  const month = m ? MONTHS[Number(m[2]) - 1] : undefined;
-  if (!m || !month) return { date: at, time: null, iso: null };
-  return { date: `${Number(m[3])} ${month} ${m[1]}`, time: `${m[4]} UTC`, iso: `${m[1]}-${m[2]}-${m[3]}T${m[4]}Z` };
+/** What the expanded details say, by kind of row: an update shows before and after, the others just the values. */
+function ChangeList({ row }: { row: Row }) {
+  const { record, event } = row;
+  const update = record.source === "trigger" && record.action === "update";
+  return (
+    <details className="group py-1">
+      <summary className="text-primary focus-visible:ring-ring cursor-pointer rounded-sm text-[13px] underline-offset-4 outline-none hover:underline focus-visible:ring-2">
+        {event.summary}
+      </summary>
+      <dl className="mt-2 max-w-xl space-y-1.5 text-[13px]">
+        {event.changes.map((c) => (
+          <div key={c.key} className="grid gap-x-3 sm:grid-cols-[11rem_1fr]">
+            <dt className="text-muted-foreground">{c.label}</dt>
+            <dd className="min-w-0 break-words">
+              {c.reference ? (
+                <span className="text-muted-foreground">changed</span>
+              ) : update ? (
+                <>
+                  <span className="text-muted-foreground">{c.before ?? "(empty)"}</span>{" "}
+                  <span aria-hidden="true">→</span>
+                  <span className="sr-only"> changed to </span>{" "}
+                  <span className="font-medium">{c.after ?? "(empty)"}</span>
+                </>
+              ) : (
+                <span className="font-medium">{c.after ?? c.before ?? "(empty)"}</span>
+              )}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </details>
+  );
 }
 
-/** Colour is only a hint: the action word is always printed. */
-function actionVariant(action: string): "success" | "info" | "danger" | "neutral" {
-  if (action === "insert") return "success";
-  if (action === "update") return "info";
-  if (action === "delete") return "danger";
-  return "neutral";
-}
-
-const columns: Column<AuditRow>[] = [
+const columns: Column<Row>[] = [
   {
     id: "when",
     header: "When",
-    sortable: true,
-    sortType: "date",
-    value: (r) => r.at,
     className: "whitespace-nowrap",
-    cell: (r) => {
-      const when = readableTime(r.at);
-      return when.iso ? (
-        <time dateTime={when.iso}>
-          <span className="font-medium">{when.date}</span>{" "}
-          <span className="text-muted-foreground block text-xs md:ml-1 md:inline">{when.time}</span>
+    cell: ({ record }) => {
+      const when = formatIst(record.atUtc);
+      return when ? (
+        <time dateTime={when.utc} title={`${when.utc} (UTC)`}>
+          {when.display}
         </time>
       ) : (
-        <span>{when.date}</span>
+        <span>{record.atUtc}</span>
       );
     },
   },
   {
     id: "who",
     header: "Who",
-    sortable: true,
-    hideBelow: "md",
-    value: (r) => r.actor ?? "system",
     className: "whitespace-nowrap",
-    cell: (r) =>
-      r.actor ? (
-        <code className="bg-muted rounded px-1.5 py-0.5 font-mono text-xs">{r.actor}</code>
+    cell: ({ event }) =>
+      event.who.system ? (
+        <span className="text-muted-foreground">{event.who.name}</span>
       ) : (
-        <span className="text-muted-foreground">system</span>
+        <>
+          <span className="font-medium">{event.who.name}</span>
+          {event.who.note ? <span className="text-muted-foreground block text-xs">{event.who.note}</span> : null}
+        </>
       ),
   },
   {
     id: "what",
     header: "What",
-    sortable: true,
-    value: (r) => `${r.entityType} ${r.action}`,
-    className: "whitespace-nowrap",
-    // The literal space between the two keeps the row's text readable as "companies insert".
-    cell: (r) => (
+    className: "min-w-64",
+    // The technical pair (`ledgers insert`) stays visible under the sentence: support and the E2E tests read it, and it
+    // is the exact name of the kind of record in the exports.
+    cell: ({ event, record }) => (
       <>
-        <span className="font-medium">{r.entityType}</span> <Badge variant={actionVariant(r.action)}>{r.action}</Badge>
+        <span className="font-medium">{event.sentence}</span>
+        <span className="text-muted-foreground block font-mono text-[11px]">
+          {record.entityType} {record.action}
+        </span>
       </>
     ),
   },
   {
-    id: "changed",
-    header: "Changed",
-    value: (r) => r.changed.join(" "),
-    cell: (r) =>
-      r.changed.length > 0 ? (
-        <ul className="flex max-w-xl flex-wrap gap-1 py-1 text-xs">
-          {r.changed.map((c) => (
-            <li key={c} className="bg-muted rounded px-1.5 py-0.5 font-mono">
-              {c}
-            </li>
-          ))}
-        </ul>
+    id: "amount",
+    header: "Amount (₹)",
+    numeric: true,
+    className: "whitespace-nowrap",
+    cell: ({ event }) => {
+      const shown = formatAmountText(event.amount);
+      return (
+        shown ?? (
+          <span className="text-muted-foreground">
+            <span aria-hidden="true">—</span>
+            <span className="sr-only">No amount</span>
+          </span>
+        )
+      );
+    },
+  },
+  {
+    id: "details",
+    header: "Details",
+    className: "min-w-48 max-w-72",
+    cell: (row) =>
+      row.event.changes.length > 0 ? (
+        <ChangeList row={row} />
       ) : (
         <span className="text-muted-foreground">
           <span aria-hidden="true">—</span>
-          <span className="sr-only">Nothing listed</span>
+          <span className="sr-only">{row.event.summary}</span>
         </span>
       ),
   },
 ];
 
-/** Searched as the person sees it: the readable date, the time, who, what and which columns changed. */
-function searchText(r: AuditRow): string {
-  const when = readableTime(r.at);
-  return [when.date, when.time ?? "", r.actor ?? "system", r.entityType, r.action, r.changed.join(" ")].join(" ");
-}
-
-function caption(sort: SortState | null): string {
-  if (!sort) return "Audit events, newest first";
-  const by = { when: "time", who: "who", what: "what" }[sort.key] ?? "the column";
-  return `Audit events, sorted by ${by} ${sort.dir === "asc" ? "ascending" : "descending"}`;
-}
-
 /**
- * The audit events: search over what is shown, sort by time, who or what, and 50 to a page. The page loads the latest
- * events (the module caps them), so all of this happens in the browser over those rows; the entity filter (links) is
- * handed in as `filters` because it lives in the URL.
+ * The audit events as one table, newest first. Server-rendered: the descriptions are built on the server from the
+ * rows the database returned for this company, and the expanded details are plain `<details>` elements (no script).
  */
-export function AuditTable({
-  rows,
-  filters,
-  empty,
-}: {
-  rows: AuditRow[];
-  filters: ReactNode;
-  /** Shown in the table when there are no events (for example under a filter nothing matches). */
-  empty?: ReactNode;
-}) {
+export function AuditTable({ records, empty }: { records: readonly AuditRecord[]; empty: ReactNode }) {
+  const rows: Row[] = records.map((record) => ({ record, event: describeEvent(record) }));
   return (
-    <DataTable
+    <DataTableView
       columns={columns}
       rows={rows}
-      rowKey={(r) => r.id}
-      caption={caption}
-      noun="events"
-      searchLabel="Search the audit log"
-      searchPlaceholder="Search who, what or field"
-      searchText={searchText}
-      filters={filters}
-      pageSize={50}
+      rowKey={(r) => r.record.id}
+      caption="Audit events, newest first"
       empty={empty}
     />
   );

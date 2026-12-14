@@ -81,7 +81,7 @@ export default async function ProfitLossPage({
       to={period?.to ?? textParam(sp, "to")}
       periodError={requested.kind === "invalid" ? requested.message : null}
       exportHref={period ? reportHref(companyId, "/profit-loss/export", { from: period.from, to: period.to }) : null}
-      provisional="A management view by account-group class, not a statutory Profit and Loss format. Stock is not included (inventory is not built). Groups are provisional until your Chartered Accountant confirms them."
+      provisional="A management view by account-group class, not a statutory Profit and Loss format. Stock appears only through the Inventory and Cost of Goods Sold ledgers that posted stock movements write to; no separate closing-stock figure is added. Groups are provisional until your Chartered Accountant confirms them."
     >
       {!pl || !period ? (
         <EmptyState title={requested.kind === "invalid" ? "Choose a valid period." : "No financial year yet."}>

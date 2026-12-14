@@ -34,6 +34,8 @@ export const VOUCHER_TYPE_LABELS: Readonly<Record<string, string>> = {
   journal: "Journal",
   sales: "Sales invoice",
   purchase: "Purchase bill",
+  credit_note: "Credit note",
+  debit_note: "Debit note",
 };
 
 export function voucherTypeLabel(type: string): string {

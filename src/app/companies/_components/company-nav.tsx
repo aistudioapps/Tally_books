@@ -17,6 +17,8 @@ export const SECTIONS: { href: string; label: string; needs: Permission }[] = [
   { href: "/parties", label: "Parties", needs: "accounts.view" },
   { href: "/vouchers", label: "Vouchers", needs: "vouchers.view" },
   { href: "/invoices", label: "Invoices", needs: "vouchers.view" },
+  { href: "/items", label: "Items", needs: "accounts.view" },
+  { href: "/stock", label: "Stock", needs: "vouchers.view" },
   { href: "/reports", label: "Reports", needs: "vouchers.view" },
   { href: "/audit", label: "Audit log", needs: "audit.view" },
   { href: "/settings", label: "Settings", needs: "company.view" },

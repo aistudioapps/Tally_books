@@ -1,0 +1,10 @@
+<h2>Confirm your Khata Grid account</h2>
+<p>Someone, hopefully you, used this e-mail address to create a Khata Grid account.</p>
+<p>
+  <a href="{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&amp;type=signup">Confirm my e-mail address</a>
+</p>
+<p>
+  If the link does not open, copy this address into your browser:<br />
+  {{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&amp;type=signup
+</p>
+<p>If this was not you, ignore this message. No account becomes active until the link is used.</p>

@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { Fragment } from "react";
 import { Alert } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Table, TableWrap, Td, Th, THead } from "@/components/ui/table";
 import { getVerifiedUser } from "@/lib/auth/session.next.server";
@@ -171,6 +172,11 @@ export default async function DayBookPage({
                               >
                                 {voucherTypeLabel(voucher.type)} {voucher.number}
                               </Link>
+                              {voucher.isYearEndClosing ? (
+                                <Badge variant="info" className="shrink-0">
+                                  Year-end closing
+                                </Badge>
+                              ) : null}
                               <span
                                 className="text-muted-foreground min-w-0 flex-1 truncate"
                                 title={voucher.narration ?? undefined}

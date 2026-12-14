@@ -5,7 +5,7 @@ import { Icon } from "@/components/icons";
 import { buttonVariants } from "@/components/ui/button";
 import { PageContainer } from "@/components/ui/page-container";
 import { PageHeader } from "@/components/ui/page-header";
-import { getVerifiedUser } from "@/lib/auth/session.next.server";
+import { getVerifiedUser, redirectIfPasswordChangeRequired } from "@/lib/auth/session.next.server";
 import { listMyCompanies } from "@/modules/companies";
 import { sortCompanies } from "./company-filter";
 import { CompanyList } from "./company-list";
@@ -15,6 +15,7 @@ export const metadata: Metadata = { title: "Your companies" };
 export default async function CompaniesPage() {
   const user = await getVerifiedUser();
   if (!user) redirect("/login");
+  redirectIfPasswordChangeRequired(user); // a temporary password must be replaced first (D-062)
   const companies = await listMyCompanies(user);
   // Two-step verification is required for Owner/Admin-grade roles (D-048): send the user to complete it first.
   if (user.aal !== "aal2" && companies.some((c) => c.requiresMfa)) redirect("/account/mfa?next=/companies");

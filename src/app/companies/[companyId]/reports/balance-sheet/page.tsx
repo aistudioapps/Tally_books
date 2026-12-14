@@ -105,7 +105,7 @@ export default async function BalanceSheetPage({
       asOn={asOn ?? textParam(sp, "asOn")}
       periodError={requested.kind === "invalid" ? requested.message : null}
       exportHref={asOn ? reportHref(companyId, "/balance-sheet/export", { asOn }) : null}
-      provisional="A management view by account-group class, not a statutory Balance Sheet format. Stock is not included (inventory is not built). Year-end is balance forward and no closing entry is posted: the profit or loss of earlier years and of the current year are two explicit lines under Liabilities and capital. Groups are provisional until your Chartered Accountant confirms them."
+      provisional="A management view by account-group class, not a statutory Balance Sheet format. Stock appears only through the Inventory and Cost of Goods Sold ledgers that posted stock movements write to; no separate closing-stock figure is added. Year-end is balance forward and no closing entry is posted: the profit or loss of earlier years and of the current year are two explicit lines under Liabilities and capital. Groups are provisional until your Chartered Accountant confirms them."
     >
       {!bs || !asOn ? (
         <EmptyState title="Choose a valid date.">Fix the date above and press Show report.</EmptyState>

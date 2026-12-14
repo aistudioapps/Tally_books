@@ -94,9 +94,10 @@ describe("invitation delivery abstraction (D-039, D-018)", () => {
     expect(await d.deliver(message())).toEqual({ delivered: false, reason: "disabled" });
   });
 
-  it("there is exactly one real delivery and one test delivery: no provider is wired in (none is approved)", () => {
+  it("three deliveries exist: disabled (default), the test outbox, and `smtp` (any relay, D-062; see smtp-delivery.test.ts)", () => {
     expect(createDelivery("disabled", "production").id).toBe("disabled");
     expect(new CaptureDelivery().id).toBe("capture");
+    expect(createDelivery("smtp", "production").id).toBe("smtp");
   });
 });
 

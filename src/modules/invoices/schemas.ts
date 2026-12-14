@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { KG_MESSAGES, type KgToken } from "@/lib/kg-errors";
+import { isGstStateCode } from "@/lib/gst/states";
 import { checkLine, type LineProblem } from "@/lib/money";
 import {
   INVOICE_KINDS,
@@ -65,12 +66,29 @@ const LINE_PROBLEM_TOKENS: Readonly<Record<LineProblem, KgToken>> = {
   out_of_range: "kg_invalid_amount",
 };
 
+/**
+ * One line. An ITEM line (Phase 3b, D-064) carries the id of an item the person picked; a line without an item behaves exactly
+ * as before and needs its ledger. On a purchase bill the ledger of an item line is the company's Inventory ledger, chosen by
+ * the database (the browser value, if any, is ignored); on a sales invoice an item line keeps the income ledger the person
+ * chose. The browser never sends a company id: `itemId` is a TARGET resolved inside the verified company (TIR-012).
+ */
 export const invoiceLineSchema = z
   .object({
     description: z.string().trim().min(1).max(MAX_DESCRIPTION_LENGTH).regex(NO_CONTROL),
     quantity: z.string().trim(),
     rate: z.string().trim(),
-    ledgerId: id,
+    ledgerId: optionalId,
+    itemId: optionalId,
+    /** GST (Phase 4): the tax rate picked for this line (a TARGET resolved inside the verified company); null = untaxed. */
+    taxRateId: optionalId,
+    /** GST (Phase 4): the line's HSN/SAC (4, 6 or 8 digits); null = take the item's, or none. Not CA-verified. */
+    hsnSac: z.preprocess(
+      (v) => (typeof v === "string" ? (v.trim() === "" ? null : v.trim()) : emptyToNull(v)),
+      z
+        .string()
+        .regex(/^(\d{4}|\d{6}|\d{8})$/, "kg_invalid_hsn")
+        .nullable(),
+    ),
   })
   .superRefine((line, ctx) => {
     const checked = checkLine(line.quantity, line.rate);
@@ -96,6 +114,8 @@ export const saveInvoiceSchema = z
     dueDate: optionalIsoDate,
     partyReference: optionalText(MAX_REFERENCE_LENGTH),
     notes: optionalText(MAX_NOTES_LENGTH),
+    /** GST (Phase 4): the place of supply, a two-digit state code; null = the party's state, else the company's. */
+    placeOfSupply: z.preprocess(emptyToNull, z.string().refine(isGstStateCode, "kg_invalid_state").nullable()),
     lines: z.array(invoiceLineSchema).min(1).max(MAX_INVOICE_LINES),
     idempotencyKey,
   })
@@ -103,6 +123,12 @@ export const saveInvoiceSchema = z
     if (invoice.dueDate !== null && invoice.dueDate < invoice.date) {
       ctx.addIssue({ code: "custom", message: "kg_invalid_due_date", path: ["dueDate"] });
     }
+    // A line needs its ledger, except the item line of a purchase bill (the database posts it to the Inventory ledger).
+    invoice.lines.forEach((line, index) => {
+      if (line.ledgerId === null && !(line.itemId !== null && invoice.kind === "purchase")) {
+        ctx.addIssue({ code: "custom", message: "kg_invalid_invoice_lines", path: ["lines", index, "ledgerId"] });
+      }
+    });
   });
 export type SaveInvoiceInput = z.output<typeof saveInvoiceSchema>;
 
@@ -205,6 +231,8 @@ const FIELD_TOKENS: Readonly<Record<string, KgToken>> = {
   idempotencyKey: "kg_invalid_argument",
   ledgerId: "kg_not_found",
   groupId: "kg_not_found",
+  itemId: "kg_not_found",
+  placeOfSupply: "kg_invalid_state",
 };
 
 const LINE_FIELD_TOKENS: Readonly<Record<string, KgToken>> = {
@@ -212,6 +240,9 @@ const LINE_FIELD_TOKENS: Readonly<Record<string, KgToken>> = {
   quantity: "kg_invalid_quantity",
   rate: "kg_invalid_rate",
   ledgerId: "kg_invalid_invoice_lines",
+  itemId: "kg_not_found",
+  taxRateId: "kg_not_found",
+  hsnSac: "kg_invalid_hsn",
 };
 
 const isToken = (message: unknown): message is KgToken =>

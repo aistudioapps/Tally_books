@@ -13,6 +13,7 @@ import {
   getVoucherFormData,
   GUIDANCE_NOTE,
   isInvoiceVoucherType,
+  isNoteVoucherType,
   isVoucherNotice,
   isVoucherType,
   numberLabel,
@@ -69,7 +70,7 @@ function noticeContent(
             <Link className={actionLink} href={base}>
               All vouchers
             </Link>
-            {can.reverse && !voucher.reverses && !voucher.reversedBy ? (
+            {can.reverse && !voucher.reverses && !voucher.reversedBy && !voucher.isYearEndClosing ? (
               <Link className={actionLink} href="#corrections">
                 <Icon name="undo" className="size-3.5" />
                 Reverse
@@ -97,7 +98,7 @@ function noticeContent(
           </>
         ),
         actions:
-          can.create && voucher.reversedBy && !voucher.replacedBy ? (
+          can.create && voucher.reversedBy && !voucher.replacedBy && !voucher.isYearEndClosing ? (
             <Link className={actionLink} href="#corrections">
               Replace it
             </Link>
@@ -207,6 +208,32 @@ export default async function VoucherPage({
             Open it as {voucher.type === "sales" ? "an invoice" : "a bill"}
           </Link>{" "}
           to see its lines and totals{voucher.status === "draft" ? ", or to edit it" : ""}.
+        </Alert>
+      ) : null}
+
+      {voucher.type === "stock_adjustment" && !voucher.reverses ? (
+        <Alert variant="info">
+          This is a stock adjustment.{" "}
+          <Link
+            className="font-medium underline underline-offset-4"
+            href={`/companies/${companyId}/stock/adjustments/${voucher.id}`}
+          >
+            Open it as a stock adjustment
+          </Link>{" "}
+          to see its items and quantities{voucher.status === "draft" ? ", or to edit it" : ""}.
+        </Alert>
+      ) : null}
+
+      {isNoteVoucherType(voucher.type) && !voucher.reverses ? (
+        <Alert variant="info">
+          This is {voucher.type === "credit_note" ? "a credit note" : "a debit note"}.{" "}
+          <Link
+            className="font-medium underline underline-offset-4"
+            href={`/companies/${companyId}/${voucher.type === "credit_note" ? "credit-notes" : "debit-notes"}/${voucher.id}`}
+          >
+            Open it as {voucher.type === "credit_note" ? "a credit note" : "a debit note"}
+          </Link>{" "}
+          to see its lines and the invoice it is against{voucher.status === "draft" ? ", or to edit it" : ""}.
         </Alert>
       ) : null}
 

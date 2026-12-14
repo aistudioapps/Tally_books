@@ -316,6 +316,30 @@ describe("provisionUser (SD-10): keyed by the Auth id, only for a confirmed e-ma
     }
   });
 
+  it("records the display name for the audit trail once: a later change of the Auth metadata never rewrites it, a row without a name takes it when known (D-063)", async () => {
+    const id = uuid();
+    const email = `named-${id}@example.test`;
+    const as = (fullName: unknown) =>
+      issueRaw({ id, email, emailConfirmed: true, accessToken: mintToken({ sub: id }), fullName });
+    const nameInDb = () =>
+      withClient("admin", async (c) => {
+        const rows = (await c.query("SELECT full_name FROM app.users WHERE id = $1", [id])).rows;
+        return rows.length === 0 ? "(no row)" : (rows[0].full_name as string | null);
+      });
+    try {
+      await provisionUser(as(undefined)); // no name known at the first sign-in
+      expect(await nameInDb()).toBeNull();
+      await provisionUser(as("  Asha   Kulkarni \u0007 ")); // the name arrives later: taken once, cleaned
+      expect(await nameInDb()).toBe("Asha Kulkarni");
+      await provisionUser(as("Someone Else")); // history is not rewritten
+      expect(await nameInDb()).toBe("Asha Kulkarni");
+      await provisionUser(as(undefined));
+      expect(await nameInDb()).toBe("Asha Kulkarni");
+    } finally {
+      await withClient("admin", (c) => c.query("DELETE FROM app.users WHERE id = $1", [id]));
+    }
+  });
+
   it("refuses an unconfirmed or missing e-mail (no row is created)", async () => {
     for (const user of [
       issue({ id: uuid(), email: "x@example.test", emailConfirmed: false }),

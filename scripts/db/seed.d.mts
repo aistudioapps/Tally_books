@@ -12,3 +12,4 @@ export declare function authAdmin(
   route: string,
   body?: unknown,
 ): Promise<{ status: number; json: unknown }>;
+export declare function mintServiceRoleJwt(ttlSeconds?: number, issuer?: string): string;

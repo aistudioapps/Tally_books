@@ -53,13 +53,22 @@ export const DEMO_MEMBERSHIPS = [
   ["carol", "sharma", "Viewer", "invited"],
 ];
 
-function serviceRoleJwt() {
+/**
+ * A service-role JWT for the LOCAL Auth server, signed with the local-only secret from infra/local/.env. `ttlSeconds` is
+ * short (120) for the seed's own calls; `pnpm db:dev-env` mints a long-lived one for the app's AUTH_ADMIN_KEY (D-062) so
+ * local development needs no hosted key. It is only ever valid for the local stack (the secret is local-only).
+ */
+export function mintServiceRoleJwt(ttlSeconds = 120, issuer = "khata-local-seed") {
   const b64 = (v) => Buffer.from(JSON.stringify(v)).toString("base64url");
   const now = Math.floor(Date.now() / 1000);
   const head = b64({ alg: "HS256", typ: "JWT" });
-  const body = b64({ role: "service_role", iss: "khata-local-seed", iat: now, exp: now + 120 });
+  const body = b64({ role: "service_role", iss: issuer, iat: now, exp: now + ttlSeconds });
   const secret = loadLocalEnv().GOTRUE_JWT_SECRET;
   return `${head}.${body}.${createHmac("sha256", secret).update(`${head}.${body}`).digest("base64url")}`;
+}
+
+function serviceRoleJwt() {
+  return mintServiceRoleJwt();
 }
 
 /** LOCAL Auth admin API call (service-role JWT minted here, for scripts and test harnesses only; never the app). */

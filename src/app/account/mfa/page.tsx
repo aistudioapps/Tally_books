@@ -6,7 +6,7 @@ import { Alert } from "@/components/ui/alert";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/card";
 import { PageContainer } from "@/components/ui/page-container";
-import { getMfaPageState } from "@/lib/auth/session.next.server";
+import { getMfaPageState, redirectIfPasswordChangeRequired } from "@/lib/auth/session.next.server";
 import { safeNextPath } from "@/lib/safe-next";
 import { MfaPanel } from "./mfa-panel";
 
@@ -15,6 +15,7 @@ export const metadata: Metadata = { title: "Two-step verification" };
 export default async function MfaPage({ searchParams }: { searchParams: Promise<{ next?: string }> }) {
   const state = await getMfaPageState();
   if (!state) redirect("/login");
+  redirectIfPasswordChangeRequired(state.user); // a temporary password must be replaced first (D-062)
   const { next } = await searchParams;
   const destination = safeNextPath(next);
   const done = state.user.aal === "aal2";

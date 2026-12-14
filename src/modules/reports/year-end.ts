@@ -10,6 +10,8 @@
  * `Money` (INV-07).
  */
 import { Money } from "@/lib/money";
+import type { YearEndTreatment } from "@/modules/policies";
+import type { YearEndClosing } from "./closing";
 import { isNominalNature } from "./nature";
 import { addDays, isReportDate, readableDate, type Period } from "./period";
 import { buildTrialBalance, groupPaths, type TbGroup, type TbLedgerSums } from "./trial-balance";
@@ -84,6 +86,15 @@ export interface YearEndView {
   allChecksPass: boolean;
   /** Every check passes AND the year is still open: the only case in which the lock button is enabled. */
   canLock: boolean;
+  /** The company's year-end treatment (D-061). `balance_forward` is the default and is what every earlier view showed. */
+  treatment: YearEndTreatment;
+  /** `close_to_reserves` only: the closing journal preview, the reserves ledger choices and the live closing voucher. */
+  closing: YearEndClosing | null;
+  /**
+   * `close_to_reserves` only: the closing journal can be posted now: every check passes, the year is open and there is
+   * something to close (and not more than one voucher can hold). `false` in `balance_forward`.
+   */
+  canClose: boolean;
   carryForward: CarryForward;
   /** Debit and credit totals of the Trial Balance for the year (period = the year). */
   trialBalance: { debit: string; credit: string; agree: boolean };
@@ -99,6 +110,10 @@ export interface YearEndInput {
   groups: readonly TbGroup[];
   /** Per-ledger sums for the period = the year, exactly as for the Trial Balance. */
   ledgers: readonly TbLedgerSums[];
+  /** Defaults to `balance_forward`. */
+  treatment?: YearEndTreatment;
+  /** The closing preview; given for `close_to_reserves` only. */
+  closing?: YearEndClosing | null;
 }
 
 const pad = (n: number): string => String(n).padStart(2, "0");
@@ -126,6 +141,8 @@ function plural(n: number, one: string, many: string): string {
 
 export function buildYearEnd(input: YearEndInput): YearEndView {
   const { year, nextYear, groups, ledgers } = input;
+  const treatment: YearEndTreatment = input.treatment ?? "balance_forward";
+  const closing = treatment === "close_to_reserves" ? (input.closing ?? null) : null;
   const period: Period = { from: year.startDate, to: year.endDate };
   const tb = buildTrialBalance(period, groups, ledgers);
 
@@ -159,8 +176,16 @@ export function buildYearEnd(input: YearEndInput): YearEndView {
   if (!profit.isZero()) {
     rows.push({
       ledgerId: null,
-      name: "Profit and loss account",
-      groupPath: profit.isNegative() ? "Loss carried forward" : "Profit carried forward",
+      name:
+        treatment === "close_to_reserves"
+          ? "Result of the year, carried to the reserves ledger"
+          : "Profit and loss account",
+      groupPath:
+        treatment === "close_to_reserves"
+          ? "Closing journal"
+          : profit.isNegative()
+            ? "Loss carried forward"
+            : "Profit carried forward",
       balance: nominalNet.toString(),
     });
   }
@@ -227,6 +252,10 @@ export function buildYearEnd(input: YearEndInput): YearEndView {
     checks,
     allChecksPass,
     canLock: allChecksPass && year.status === "open",
+    treatment,
+    closing,
+    canClose:
+      closing !== null && allChecksPass && year.status === "open" && !closing.nothingToClose && !closing.tooMany,
     carryForward: {
       rows,
       debitTotal: debitTotal.toString(),

@@ -2,7 +2,8 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { Icon } from "@/components/icons";
 import { Badge } from "@/components/ui/badge";
-import { Money } from "@/lib/money";
+import { gstStateLabel } from "@/lib/gst/states";
+import { displayRate, Money } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import {
   INVOICE_DOCUMENT_TITLES,
@@ -83,17 +84,47 @@ export function InvoiceDocument({
           <PaymentBadge payment={invoice.payment} />
         </Item>
         <Item label="Posted on">{invoice.postedAt ? readableDateTime(invoice.postedAt) : none("Not posted")}</Item>
+        {invoice.gst ? (
+          <>
+            <Item label="Place of supply (GST)">{gstStateLabel(invoice.gst.place)}</Item>
+            <Item label={invoice.kind === "sales" ? "Your GSTIN" : "Your GSTIN (recipient)"}>
+              <span className="tabular-nums">{invoice.gst.companyGstin}</span>
+              <span className="text-muted-foreground block text-xs font-normal">
+                {gstStateLabel(invoice.gst.companyState)}
+              </span>
+            </Item>
+            <Item label={invoice.kind === "sales" ? "Customer GSTIN" : "Supplier GSTIN"}>
+              {invoice.gst.partyGstin ? (
+                <span className="tabular-nums">{invoice.gst.partyGstin}</span>
+              ) : (
+                none("None recorded (treated as an unregistered party)")
+              )}
+              {invoice.gst.partyState ? (
+                <span className="text-muted-foreground block text-xs font-normal">
+                  {gstStateLabel(invoice.gst.partyState)}
+                </span>
+              ) : null}
+            </Item>
+            <Item label="Tax charged as">
+              {invoice.gst.interstate ? "IGST (another state)" : "CGST + SGST (same state)"}
+            </Item>
+          </>
+        ) : null}
         <Item label="Notes" wide>
           {invoice.notes ?? none("None")}
         </Item>
       </dl>
       <LinesTable invoice={invoice} />
+      {invoice.gst ? <TaxBreakup invoice={invoice} /> : null}
     </article>
   );
 }
 
 /** The lines of an invoice with the exact amounts, then the subtotal, round off, total and the total in words. */
 function LinesTable({ invoice }: { invoice: InvoiceDetail }) {
+  const taxed = invoice.gst !== null;
+  const spanBeforeAmount = taxed ? 6 : 5;
+  const spanAllColumns = taxed ? 7 : 6; // a column count, not money
   return (
     <div
       // A scrollable region must be keyboard focusable (WCAG 2.1.1); on a phone the table scrolls inside this box.
@@ -120,6 +151,11 @@ function LinesTable({ invoice }: { invoice: InvoiceDetail }) {
             <th scope="col" className="px-3 text-right font-medium whitespace-nowrap">
               Rate (₹)
             </th>
+            {taxed ? (
+              <th scope="col" className="px-3 font-medium whitespace-nowrap">
+                Tax rate, HSN/SAC
+              </th>
+            ) : null}
             <th scope="col" className="px-3 font-medium">
               Ledger
             </th>
@@ -134,9 +170,25 @@ function LinesTable({ invoice }: { invoice: InvoiceDetail }) {
               <td className="text-muted-foreground px-4 text-center tabular-nums">{l.lineNo}</td>
               <th scope="row" className="px-3 py-2 align-middle font-medium break-words">
                 {l.description}
+                {l.itemName ? (
+                  <span className="text-muted-foreground block text-xs font-normal">
+                    Item: {l.itemName}
+                    {l.itemUnit ? ` (${l.itemUnit})` : ""}
+                  </span>
+                ) : null}
               </th>
               <td className="px-3 text-right whitespace-nowrap tabular-nums">{showQuantity(l.quantity)}</td>
               <td className="px-3 text-right whitespace-nowrap tabular-nums">{showAmount(l.rate)}</td>
+              {taxed ? (
+                <td className="px-3 py-2 whitespace-nowrap tabular-nums">
+                  {l.taxRatePercent ? (
+                    `${displayRate(l.taxRatePercent)}%`
+                  ) : (
+                    <span className="text-muted-foreground">No tax</span>
+                  )}
+                  {l.hsnSac ? <span className="text-muted-foreground block text-xs">HSN/SAC {l.hsnSac}</span> : null}
+                </td>
+              ) : null}
               <td className="px-3 py-2 break-words">
                 {l.ledgerName}
                 {l.ledgerActive ? null : (
@@ -152,15 +204,25 @@ function LinesTable({ invoice }: { invoice: InvoiceDetail }) {
         </tbody>
         <tfoot className="bg-muted/40 border-t">
           <tr className="h-9">
-            <th scope="row" colSpan={5} className="px-4 text-right font-medium">
+            <th scope="row" colSpan={spanBeforeAmount} className="px-4 text-right font-medium">
               Subtotal
             </th>
             <td className="px-4 text-right whitespace-nowrap tabular-nums" data-testid="doc-subtotal">
               {showAmount(invoice.subtotal)}
             </td>
           </tr>
+          {taxed ? (
+            <tr className="h-9">
+              <th scope="row" colSpan={spanBeforeAmount} className="px-4 text-right font-medium">
+                Tax (GST)
+              </th>
+              <td className="px-4 text-right whitespace-nowrap tabular-nums" data-testid="doc-tax">
+                {showAmount(invoice.taxTotal)}
+              </td>
+            </tr>
+          ) : null}
           <tr className="h-9">
-            <th scope="row" colSpan={5} className="px-4 text-right font-medium">
+            <th scope="row" colSpan={spanBeforeAmount} className="px-4 text-right font-medium">
               Round off
             </th>
             <td className="px-4 text-right whitespace-nowrap tabular-nums" data-testid="doc-round-off">
@@ -168,7 +230,7 @@ function LinesTable({ invoice }: { invoice: InvoiceDetail }) {
             </td>
           </tr>
           <tr className="h-10 font-semibold">
-            <th scope="row" colSpan={5} className="px-4 text-right font-semibold">
+            <th scope="row" colSpan={spanBeforeAmount} className="px-4 text-right font-semibold">
               Total
             </th>
             <td className="px-4 text-right whitespace-nowrap tabular-nums" data-testid="doc-total">
@@ -176,13 +238,83 @@ function LinesTable({ invoice }: { invoice: InvoiceDetail }) {
             </td>
           </tr>
           <tr>
-            <td colSpan={6} className="text-muted-foreground px-4 py-2 text-right text-xs" data-testid="doc-words">
+            <td
+              colSpan={spanAllColumns}
+              className="text-muted-foreground px-4 py-2 text-right text-xs"
+              data-testid="doc-words"
+            >
               {invoice.totalInWords}
             </td>
           </tr>
         </tfoot>
       </table>
     </div>
+  );
+}
+
+/**
+ * The tax summary of a taxed invoice, by rate, as saved (Phase 4; NOT CA-verified): the taxable value and the CGST + SGST or
+ * IGST of each rate, then the total tax. Nothing is recomputed here: these are the stored `invoice_tax_lines`.
+ */
+function TaxBreakup({ invoice }: { invoice: InvoiceDetail }) {
+  const gst = invoice.gst;
+  if (!gst) return null;
+  return (
+    <section aria-label="Tax summary" className="border-t px-4 py-3 sm:px-5" data-testid="doc-tax-summary">
+      <h2 className="text-[13px] font-semibold">GST by rate</h2>
+      <div
+        tabIndex={0}
+        role="region"
+        aria-label="Tax by rate"
+        className="focus-visible:ring-ring relative mt-2 overflow-x-auto rounded-md border outline-none focus-visible:ring-2"
+      >
+        <table className="w-full min-w-[30rem] text-left text-[13px]">
+          <caption className="sr-only">Tax by rate: taxable value, CGST, SGST and IGST</caption>
+          <thead className="bg-muted/50 text-muted-foreground text-xs font-medium">
+            <tr className="h-8">
+              <th scope="col" className="px-3 font-medium">
+                Rate
+              </th>
+              <th scope="col" className="px-3 text-right font-medium">
+                Taxable value (₹)
+              </th>
+              <th scope="col" className="px-3 text-right font-medium">
+                CGST (₹)
+              </th>
+              <th scope="col" className="px-3 text-right font-medium">
+                SGST (₹)
+              </th>
+              <th scope="col" className="px-3 text-right font-medium">
+                IGST (₹)
+              </th>
+            </tr>
+          </thead>
+          <tbody className="divide-y">
+            {gst.rows.map((r) => (
+              <tr key={r.ratePercent} className="h-9" data-testid={`doc-tax-row-${displayRate(r.ratePercent)}`}>
+                <th scope="row" className="px-3 font-medium">
+                  {displayRate(r.ratePercent)}%
+                </th>
+                <td className="px-3 text-right tabular-nums">{showAmount(r.taxable)}</td>
+                <td className="px-3 text-right tabular-nums">{showAmount(r.cgst)}</td>
+                <td className="px-3 text-right tabular-nums">{showAmount(r.sgst)}</td>
+                <td className="px-3 text-right tabular-nums">{showAmount(r.igst)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="text-muted-foreground mt-2 max-w-4xl text-xs leading-5">
+        {gst.taxRounding === "invoice_total_only"
+          ? "Worked out once for each rate and rounded half-up to the paisa; only the total was rounded to the whole rupee."
+          : "Worked out line by line, each rounded half-up to the paisa; only the total was rounded to the whole rupee."}{" "}
+        {gst.interstate
+          ? ""
+          : "CGST and SGST are each the tax at half the rate, so together they can differ by a paisa from the tax at the full rate. "}
+        Saved with the invoice: changing the company or party details later never alters it. Not verified by a Chartered
+        Accountant.
+      </p>
+    </section>
   );
 }
 
@@ -203,6 +335,19 @@ export function PostingsCard({ invoice, voucherHref }: { invoice: InvoiceDetail;
               ? "What this document posted: the database generated these entries from the lines above."
               : "What this draft will post once it is posted. Nothing reaches your books until then."}
           </p>
+          {invoice.postings.some((p) => p.kind === "tax") ? (
+            <p className="text-muted-foreground mt-0.5 text-sm" data-testid="tax-posting-note">
+              The &ldquo;GST&rdquo; lines are the {invoice.kind === "sales" ? "output" : "input"} tax of this document:
+              they are part of its total and of the books.
+            </p>
+          ) : null}
+          {invoice.postings.some((p) => p.kind === "stock_cost") ? (
+            <p className="text-muted-foreground mt-0.5 text-sm" data-testid="stock-cost-note">
+              The &ldquo;System: stock cost&rdquo; lines are the cost of the goods sold, taken from your stock when it
+              was posted. They are part of your books but not of the invoice: they are not on the printed copy and not
+              in its total.
+            </p>
+          ) : null}
         </div>
         {voucherHref ? (
           <Link className={linkClass} href={voucherHref}>
@@ -236,6 +381,18 @@ export function PostingsCard({ invoice, voucherHref }: { invoice: InvoiceDetail;
               <tr key={p.lineNo} className="h-10">
                 <th scope="row" className="px-4 py-2 align-middle font-medium break-words">
                   {p.ledgerName}
+                  {p.kind === "stock_cost" ? (
+                    <>
+                      {" "}
+                      <Badge variant="neutral">System: stock cost</Badge>
+                    </>
+                  ) : null}
+                  {p.kind === "tax" ? (
+                    <>
+                      {" "}
+                      <Badge variant="info">GST</Badge>
+                    </>
+                  ) : null}
                 </th>
                 <td className="px-3 text-right whitespace-nowrap tabular-nums">{side(p.debit)}</td>
                 <td className="px-4 text-right whitespace-nowrap tabular-nums">{side(p.credit)}</td>

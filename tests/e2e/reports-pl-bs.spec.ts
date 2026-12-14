@@ -110,7 +110,7 @@ test.describe("management reports by account-group class", () => {
     await page.getByRole("link", { name: "Profit and Loss" }).click();
     await expect(page.getByRole("heading", { name: "Profit and Loss", level: 1 })).toBeVisible();
     await expect(page.getByText(/not a statutory Profit and Loss format/).first()).toBeVisible();
-    await expect(page.getByText(/Stock is not included/).first()).toBeVisible();
+    await expect(page.getByText(/Stock appears only through the Inventory/).first()).toBeVisible();
     const summary = page.getByLabel("Profit and Loss summary");
     await expect(summary).toContainText("Total income");
     await expect(summary).toContainText("12,000.00");
@@ -163,7 +163,7 @@ test.describe("management reports by account-group class", () => {
     await page.getByRole("link", { name: "Balance Sheet" }).click();
     await expect(page.getByRole("heading", { name: "Balance Sheet", level: 1 })).toBeVisible();
     await expect(page.getByText(/not a statutory Balance Sheet format/).first()).toBeVisible();
-    await expect(page.getByText(/Stock is not included/).first()).toBeVisible();
+    await expect(page.getByText(/Stock appears only through the Inventory/).first()).toBeVisible();
     await expect(page.getByText("Totals agree")).toBeVisible();
     const bsSummary = page.getByLabel("Balance Sheet summary");
     await expect(bsSummary).toContainText("Total assets");

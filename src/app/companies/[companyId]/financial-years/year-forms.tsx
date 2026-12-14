@@ -60,7 +60,18 @@ export function LockButton({ companyId, yearId, label }: { companyId: string; ye
   );
 }
 
-export function ReopenForm({ companyId, yearId, label }: { companyId: string; yearId: string; label: string }) {
+export function ReopenForm({
+  companyId,
+  yearId,
+  label,
+  reversesClosing = false,
+}: {
+  companyId: string;
+  yearId: string;
+  label: string;
+  /** The company closes years to reserves: re-opening also reverses the year-end closing journal (D-061). */
+  reversesClosing?: boolean;
+}) {
   const [state, action, pending] = useActionState(setStatusAction.bind(null, companyId), INITIAL_FORM);
   return (
     <form action={action} className="bg-muted/40 space-y-3 rounded-md border p-3">
@@ -76,6 +87,12 @@ export function ReopenForm({ companyId, yearId, label }: { companyId: string; ye
           Re-open {label}
         </Button>
       </div>
+      {reversesClosing ? (
+        <p className="text-muted-foreground text-[13px]">
+          Re-opening also reverses this year&apos;s closing journal: a reversal voucher is posted and the original is
+          kept. The year&apos;s income and expense figures come back and you can close it again.
+        </p>
+      ) : null}
       <FormMessages state={state} />
     </form>
   );

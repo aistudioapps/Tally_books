@@ -56,6 +56,7 @@ supabase/volumes/
 *.sql.gz
 *.sql.zst
 *.pgdump
+*.kgbak
 backups/
 dumps/
 pgdata/
@@ -170,6 +171,7 @@ temp/
 *.[sS][qQ][lL].[gG][zZ]
 *.[sS][qQ][lL].[zZ][sS][tT]
 *.[pP][gG][dD][uU][mM][pP]
+*.[kK][gG][bB][aA][kK]
 [bB][aA][cC][kK][uU][pP][sS]/
 [dD][uU][mM][pP][sS]/
 [pP][gG][dD][aA][tT][aA]/

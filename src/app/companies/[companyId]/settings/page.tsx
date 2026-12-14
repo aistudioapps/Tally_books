@@ -7,7 +7,9 @@ import { PageHeader } from "@/components/ui/page-header";
 import { Table, TableWrap, TBody, Td, Th, THead } from "@/components/ui/table";
 import { getVerifiedUser } from "@/lib/auth/session.next.server";
 import { getCompanyOverview } from "@/modules/companies";
+import { getCompanyPolicies } from "@/modules/policies";
 import { ProfileForm } from "../profile-form";
+import { PoliciesPanelBody } from "./policies-panel";
 
 export const metadata: Metadata = { title: "Settings" };
 
@@ -90,6 +92,8 @@ export default async function CompanySettingsPage({ params }: { params: Promise<
   const overview = await getCompanyOverview(user, companyId);
   if (!overview) notFound();
   const { profile, members, permissions } = overview;
+  // The company's accounting policies (D-061); `null` only if the company stopped being readable meanwhile.
+  const policies = await getCompanyPolicies(user, companyId);
 
   return (
     <div className="space-y-6">
@@ -114,6 +118,37 @@ export default async function CompanySettingsPage({ params }: { params: Promise<
           <div className="p-5">
             <ProfileForm companyId={profile.id} name={profile.name} legalName={profile.legalName ?? ""} />
           </div>
+        </Panel>
+      ) : null}
+
+      {policies ? (
+        <Panel
+          id="policies-heading"
+          title="Accounting policies"
+          description="Where the Chartered Accountant has not yet chosen between two workable answers, you pick one here. Each setting is saved on its own."
+        >
+          <PoliciesPanelBody companyId={profile.id} view={policies} />
+        </Panel>
+      ) : null}
+
+      {permissions.includes("vouchers.view") ? (
+        <Panel
+          id="gst-heading"
+          title="GST"
+          description="Your registration, the six ledgers tax is posted to and your tax rates. Not verified by a Chartered Accountant."
+          action={
+            <Link
+              href={`/companies/${profile.id}/settings/gst`}
+              className="text-primary focus-visible:ring-ring rounded-sm text-[13px] font-medium underline-offset-4 outline-none hover:underline focus-visible:ring-2"
+            >
+              Open GST settings
+            </Link>
+          }
+        >
+          <p className="text-muted-foreground px-5 py-4 text-[13px]">
+            Tax is charged only when the company is a Regular taxpayer with a GSTIN. Until then every invoice is a plain
+            invoice with no tax.
+          </p>
         </Panel>
       ) : null}
 

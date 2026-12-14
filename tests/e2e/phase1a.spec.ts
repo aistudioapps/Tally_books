@@ -196,16 +196,17 @@ test.describe("invitations with delivery disabled", () => {
     );
 
     // 4) the Owner changes the invitee's role; the new permissions apply at once; then suspends them
+    //    (the first sign-in recorded the invitee's name, so the members list labels the controls by name: D-063)
     await ownerPage.goto(`/companies/${id}/members`);
     await expect(ownerPage.getByRole("row").filter({ hasText: invitee.email })).toContainText("Viewer");
-    await ownerPage.getByLabel(`Role of ${invitee.email}`, { exact: true }).selectOption({ label: "Auditor" });
-    await ownerPage.getByRole("button", { name: `Change role of ${invitee.email}` }).click();
+    await ownerPage.getByLabel(`Role of ${invitee.fullName}`, { exact: true }).selectOption({ label: "Auditor" });
+    await ownerPage.getByRole("button", { name: `Change role of ${invitee.fullName}` }).click();
     await expect(ownerPage.getByRole("status").first()).toHaveText("Role updated.");
     await inviteePage.goto(`/companies/${id}`);
     await expect(
       inviteePage.getByRole("navigation", { name: "Company sections" }).getByRole("link", { name: "Audit log" }),
     ).toBeVisible();
-    await ownerPage.getByRole("button", { name: `Suspend ${invitee.email}` }).click();
+    await ownerPage.getByRole("button", { name: `Suspend ${invitee.fullName}` }).click();
     await expect(ownerPage.getByRole("status").filter({ hasText: "Member suspended." })).toBeVisible();
     await inviteePage.goto(`/companies/${id}`);
     await expect(inviteePage.getByRole("heading", { name: "Sign in" })).not.toBeVisible();

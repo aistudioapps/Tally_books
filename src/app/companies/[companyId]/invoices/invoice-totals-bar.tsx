@@ -9,13 +9,22 @@ import { blockerText, signedRoundOff, type InvoiceTotals } from "./invoice-model
 
 /**
  * The live totals of the invoice, kept in view at the bottom of the screen while the lines are typed: Subtotal (the exact
- * sum of the line amounts), Round off (signed, "+0.50" or "-0.49"), the whole-rupee Total (CA-12: only the total is rounded)
+ * sum of the line amounts), Tax (only when a line carries a GST rate; Phase 4), Round off (signed, "+0.50" or "-0.49"), the whole-rupee Total (CA-12: only the total is rounded)
  * and the total in words, plus a chip that says in words whether the document can be saved, and the form's buttons.
  * Exact `Money` arithmetic only; nothing here is ever a JavaScript number.
  *
  * The chip is a polite live region: its words change only when the state flips, never with every keystroke.
  */
-export function InvoiceTotalsBar({ totals, actions }: { totals: InvoiceTotals; actions?: ReactNode }) {
+export function InvoiceTotalsBar({
+  totals,
+  actions,
+  noun = "Invoice",
+}: {
+  totals: InvoiceTotals;
+  actions?: ReactNode;
+  /** What the totals belong to, for the group's name ("Invoice totals"); a quotation or order passes its own kind (Phase 3c). */
+  noun?: string;
+}) {
   const { preview } = totals;
   const ready = preview.blocker === null;
   const empty = totals.filledLines === 0;
@@ -25,9 +34,12 @@ export function InvoiceTotalsBar({ totals, actions }: { totals: InvoiceTotals; a
   return (
     <div className="bg-card space-y-2 rounded-lg border px-3 py-2.5 shadow-xs sm:px-4">
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5">
-        <div role="group" aria-label="Invoice totals" className="flex min-w-0 flex-wrap items-center gap-x-6 gap-y-2">
+        <div role="group" aria-label={`${noun} totals`} className="flex min-w-0 flex-wrap items-center gap-x-6 gap-y-2">
           <dl className="flex flex-wrap gap-x-6 gap-y-1">
             <Figure label="Subtotal" testId="invoice-subtotal" value={formatInr(preview.subtotal, { symbol: true })} />
+            {totals.tax ? (
+              <Figure label="Tax" testId="invoice-tax" value={formatInr(totals.tax.tax, { symbol: true })} />
+            ) : null}
             <Figure label="Round off" testId="invoice-round-off" value={signedRoundOff(preview.roundOff)} />
             <Figure label="Total" testId="invoice-total" value={formatInr(preview.total, { symbol: true })} strong />
           </dl>

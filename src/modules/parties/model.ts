@@ -37,6 +37,9 @@ export const VOUCHER_TYPE_NAMES: Readonly<Record<string, string>> = {
   // Phase 3a: a party's postings now include its invoices and bills (display only)
   sales: "Sales invoice",
   purchase: "Purchase bill",
+  // Phase 3d (D-068): a note posts to the party's ledger too
+  credit_note: "Credit note",
+  debit_note: "Debit note",
 };
 
 export function isDirection(value: unknown): value is MoneyDirection {

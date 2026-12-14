@@ -8,6 +8,7 @@ import { Icon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { Tooltip } from "@/components/ui/tooltip";
 import { getVerifiedUser } from "@/lib/auth/session.next.server";
+import { isPlatformAdmin } from "@/lib/platform-admin.server";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -65,6 +66,8 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
   // rendered pages, and accounting data must never be statically cached across users anyway.
   await connection();
   const user = await getVerifiedUser();
+  // The Administration entry exists ONLY for platform administrators (D-062); /admin still answers 404 to everyone else.
+  const showAdministration = isPlatformAdmin(user);
   return (
     <html lang="en" className="font-sans">
       <body className="flex min-h-dvh flex-col">
@@ -95,6 +98,23 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
                       <span className="hidden lg:inline">Two-step verification</span>
                     </Link>
                   </Tooltip>
+                  {/* Account links: from sm up (a 360px top bar has no room for more icons; the pages are reachable by URL). */}
+                  <span className="hidden sm:contents">
+                    <Tooltip content="Change password" contentClassName="lg:hidden">
+                      <Link href="/account/password" aria-label="Change password" className={BAR_LINK}>
+                        <Icon name="lock" className="size-4 lg:hidden" />
+                        <span className="hidden lg:inline">Change password</span>
+                      </Link>
+                    </Tooltip>
+                    {showAdministration ? (
+                      <Tooltip content="Administration" contentClassName="lg:hidden">
+                        <Link href="/admin" aria-label="Administration" className={BAR_LINK}>
+                          <Icon name="settings" className="size-4 lg:hidden" />
+                          <span className="hidden lg:inline">Administration</span>
+                        </Link>
+                      </Tooltip>
+                    ) : null}
+                  </span>
                   <span aria-hidden="true" className="bg-border mx-1 hidden h-5 w-px sm:block" />
                   <span className="flex min-w-0 items-center gap-2">
                     <span

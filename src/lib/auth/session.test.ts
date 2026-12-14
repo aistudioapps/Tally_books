@@ -12,7 +12,7 @@ import {
   type CookieJar,
   type SessionDeps,
 } from "./session.server";
-import { isVerifiedUser } from "./verified-user.server";
+import { displayNameOf, isVerifiedUser } from "./verified-user.server";
 
 const ID = "3f0c6a52-8d1e-4d8e-9a43-0b6f8f1d2c11";
 const SECRET_TOKEN = "SENTINEL-access-token-value";
@@ -64,8 +64,80 @@ const deps = (auth: AuthPort, jar: CookieJar, log?: (e: string) => void): Sessio
 describe("verifyAccessToken (identity = the Auth server's answer, D-034)", () => {
   it("returns a VerifiedUser with a lower-cased, trimmed e-mail", async () => {
     const u = await verifyAccessToken(fakeAuth(), "tok");
-    expect(u).toEqual({ id: ID, email: "alice@example.test", emailConfirmed: true, aal: null }); // the fake token has no aal claim
+    expect(u).toEqual({
+      id: ID,
+      email: "alice@example.test",
+      emailConfirmed: true,
+      aal: null,
+      mustChangePassword: false,
+    }); // the fake token has no aal claim
     expect(isVerifiedUser(u)).toBe(true);
+  });
+
+  it("hands the Auth user_metadata full_name to the display name (a label for the audit trail, never an identity)", async () => {
+    const auth = fakeAuth({
+      getUser: async () =>
+        ({
+          data: {
+            user: {
+              id: ID,
+              aud: "authenticated",
+              email: "a@b.test",
+              email_confirmed_at: "2026-01-01",
+              user_metadata: { full_name: "  Asha  Kulkarni " },
+            },
+          },
+          error: null,
+        }) as never,
+    });
+    const u = await verifyAccessToken(auth, "t");
+    expect(u && displayNameOf(u)).toBe("Asha Kulkarni");
+  });
+
+  describe("the administrator's must-change-password flag (D-062)", () => {
+    const withMetadata = (app_metadata: unknown) =>
+      fakeAuth({
+        getUser: async () =>
+          ({
+            data: {
+              user: { id: ID, aud: "authenticated", email: "a@b.test", email_confirmed_at: "2026-01-01", app_metadata },
+            },
+            error: null,
+          }) as never,
+      });
+
+    it("is true only for the strict boolean true in app_metadata.must_change_password", async () => {
+      expect((await verifyAccessToken(withMetadata({ must_change_password: true }), "t"))?.mustChangePassword).toBe(
+        true,
+      );
+    });
+
+    it.each([
+      ["false", { must_change_password: false }],
+      ["absent", {}],
+      ["null", { must_change_password: null }],
+      ["the string 'true'", { must_change_password: "true" }],
+      ["the number 1", { must_change_password: 1 }],
+      ["an object", { must_change_password: {} }],
+      ["no app_metadata at all", undefined],
+      ["null app_metadata", null],
+      ["a differently named key", { mustChangePassword: true }],
+    ])("is false for %s", async (_name, metadata) => {
+      expect((await verifyAccessToken(withMetadata(metadata), "t"))?.mustChangePassword).toBe(false);
+    });
+
+    it("ignores user_metadata: only the service key can write app_metadata, so a user-writable field never counts", async () => {
+      const auth = fakeAuth({
+        getUser: async () =>
+          ({
+            data: {
+              user: { id: ID, aud: "authenticated", user_metadata: { must_change_password: true }, app_metadata: {} },
+            },
+            error: null,
+          }) as never,
+      });
+      expect((await verifyAccessToken(auth, "t"))?.mustChangePassword).toBe(false);
+    });
   });
 
   it("asks the Auth server (getUser) with exactly the token it was given", async () => {

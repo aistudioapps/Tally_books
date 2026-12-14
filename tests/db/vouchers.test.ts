@@ -301,10 +301,12 @@ describe("posting (INV-01, INV-08) and numbering (provisional, Q-008)", () => {
         "kg_invalid_number_format",
       );
       expect(await s.kg("SELECT app.set_voucher_number_format('payment','',11)")).toBe("kg_invalid_number_format");
-      // the two invoice types are numbered like the others (Phase 3a); anything else is not a voucher type
+      // the two invoice types and the two note types (Phase 3d, D-068) are numbered like the others; anything else is not a voucher type
       expect(await s.kg("SELECT app.set_voucher_number_format('sales','',1)")).toBe("OK");
       expect(await s.kg("SELECT app.set_voucher_number_format('purchase','',1)")).toBe("OK");
-      expect(await s.kg("SELECT app.set_voucher_number_format('credit_note','',1)")).toBe("kg_invalid_voucher_type");
+      expect(await s.kg("SELECT app.set_voucher_number_format('credit_note','CN-',4)")).toBe("OK");
+      expect(await s.kg("SELECT app.set_voucher_number_format('debit_note','DN-',4)")).toBe("OK");
+      expect(await s.kg("SELECT app.set_voucher_number_format('delivery_note','',1)")).toBe("kg_invalid_voucher_type");
       expect(await s.kg("SELECT app.set_voucher_number_format(NULL,'',1)")).toBe("kg_invalid_voucher_type");
       const accountant = await s.user("acc");
       await s.member(b.company, accountant.id, "Accountant");

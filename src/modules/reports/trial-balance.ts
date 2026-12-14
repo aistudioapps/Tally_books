@@ -93,8 +93,13 @@ export interface TrialBalance {
   agree: boolean;
 }
 
-const byName = (a: { name: string }, b: { name: string }): number =>
-  a.name.localeCompare(b.name, "en", { sensitivity: "base", numeric: true });
+/**
+ * ONE collator for every comparison. `a.localeCompare(b, "en", options)` is defined as exactly `new Intl.Collator("en", options)
+ * .compare(a, b)` (ECMA-402), but V8 builds a collator again on each call that passes options, which was 0.6 s of an export that
+ * sorts the trial balance of three financial years (workstream M, `docs/performance-baseline.md` section 15). The order is the same.
+ */
+const NAME_COLLATOR = new Intl.Collator("en", { sensitivity: "base", numeric: true });
+const byName = (a: { name: string }, b: { name: string }): number => NAME_COLLATOR.compare(a.name, b.name);
 
 interface Sums {
   opening: Money;

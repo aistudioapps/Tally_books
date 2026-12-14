@@ -1,10 +1,6 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
-vi.mock("server-only", () => ({}));
-vi.mock("@/lib/db", () => ({ withUser: vi.fn() }));
-vi.mock("@/lib/tenant.server", () => ({ readInCompany: vi.fn() }));
-
-import { changedKeys } from "./index";
+import { changedKeys } from "./describe";
 
 describe("changedKeys (the audit viewer shows column NAMES, never values)", () => {
   it("lists the columns whose value changed, sorted", () => {

@@ -10,7 +10,7 @@
  * minus expenses posted before the financial year `asOn` falls in) and "Profit and loss account (current year)" (from
  * the first day of that financial year up to `asOn`). Together they are the cumulative result from the first posting.
  * With them Assets = Liabilities and capital always (double entry); when they do not agree, `agree` is false and
- * `difference` says by how much. Stock is not included (inventory is not built). Pure: all arithmetic is `Money`
+ * `difference` says by how much. Stock appears only through its Inventory and Cost of Goods Sold ledgers (no separate closing-stock figure). Pure: all arithmetic is `Money`
  * (INV-07).
  */
 import { Money } from "@/lib/money";

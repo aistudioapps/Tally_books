@@ -23,6 +23,13 @@ export interface VerifiedUser {
    * token it verifies itself (D-047) and enforces it (D-048).
    */
   readonly aal: AssuranceLevel | null;
+  /**
+   * True while the account carries the administrator-set "must change password" flag (D-062): `app_metadata.
+   * must_change_password === true` in the user the Auth server just returned. `app_metadata` can be written only with the
+   * service key, never by the user (the Auth server answers 403 to a self-update). A flagged user may reach only
+   * `/account/password` and sign-out; `withUser` / `withTenant` REFUSE them (fail closed, see src/lib/db).
+   */
+  readonly mustChangePassword: boolean;
 }
 
 const issued = new WeakSet<object>();
@@ -42,11 +49,33 @@ function decodeAal(token: string | null | undefined): AssuranceLevel | null {
 }
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
+/** The display name the Auth server holds for each verified user (kept OUT of the user object, like the token). */
+const names = new WeakMap<object, string>();
+
+/**
+ * A person's display name as the audit trail will record it (CA answer, D-063): text only, control and format characters
+ * removed, whitespace collapsed, 1-120 characters, otherwise null. The Auth `user_metadata` it comes from is writable by
+ * the user, so this is a LABEL for people to read next to the user id, never an identity: nothing authorises on it.
+ */
+export function normalizeDisplayName(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const cleaned = raw
+    .replace(/[\p{Cc}\p{Cf}]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (cleaned === "") return null;
+  return Array.from(cleaned).slice(0, 120).join("").trim() || null;
+}
+
 export function issueVerifiedUser(fields: {
   id: string;
   email: string | null;
   emailConfirmed: boolean;
   accessToken?: string | null;
+  /** Only the boolean `true` flags the user (the caller reads `app_metadata.must_change_password` strictly); default false. */
+  mustChangePassword?: boolean;
+  /** The Auth `user_metadata.full_name` as received (any type); normalised by `normalizeDisplayName`. */
+  fullName?: unknown;
 }): VerifiedUser {
   const id = fields.id.toLowerCase();
   if (!UUID.test(id)) throw new TypeError("A verified user id must be a UUID.");
@@ -55,10 +84,19 @@ export function issueVerifiedUser(fields: {
     email: fields.email,
     emailConfirmed: fields.emailConfirmed,
     aal: decodeAal(fields.accessToken),
+    mustChangePassword: fields.mustChangePassword === true,
   });
   issued.add(user);
   if (fields.accessToken) tokens.set(user, fields.accessToken);
+  const name = normalizeDisplayName(fields.fullName);
+  if (name) names.set(user, name);
   return user;
+}
+
+/** The verified user's display name for the audit trail, or null. See `normalizeDisplayName`. */
+export function displayNameOf(user: VerifiedUser): string | null {
+  assertVerifiedUser(user);
+  return names.get(user) ?? null;
 }
 
 /** The access token to hand to the DATABASE for its own verification (D-047). Only src/lib/db may use it. */

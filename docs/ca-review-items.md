@@ -24,3 +24,13 @@ Companies one user may own: 10 · custom roles per company: 50 · pending invita
 
 ## How a CA input is applied
 A CA-approved rule is written into the relevant feature spec with worked examples, then implemented behind the database constraint first (D-002), with a named test. Until then the item stays in this table and the product labels it provisional.
+
+## CA answers relayed by the owner (2026-12-08; appended by the assistant, rows above unchanged)
+Relayed in chat by the owner; the CA's name and date are still to be added by the owner. Wording kept close to the original.
+| Item | Answer as relayed | Where it is applied |
+|---|---|---|
+| Data location (hosting question 1) | As per law and audit, backups can be stored on servers in the main (principal) office of the CA firm in India | D-063; hosting plan: India regions, plus an export copy to a server in India named by the CA firm. **To confirm with the CA:** is the Mumbai region enough, or must the copy sit on the firm's server? |
+| CA-01 Retention (question 2) | Each type (books, vouchers, invoices, audit trails, GST records) at least 7 years from the date of issue of the audit report; may be longer per company policy | `retention_years` company setting (minimum 7) and the per-year "audit report issued on" date; nothing is deleted automatically |
+| Backups (question 3) | Same: at least 7 years | Own scheduled encrypted export kept 7+ years (Supabase daily backups are 7 days only) |
+| CA-02 / CA-13 Audit trail (question 4) | Compulsory for any deletion or change; a chronological record of who changed what and when. Edit log: name of the person, kind of change (for example books or vouchers, and the amount), date and time | Audit rows store the actor's name; viewer and CSV export show who, what, amount, when. The exact rule text and effective date are still to be confirmed |
+| Questions 5 to 7 (DPDP, access for accountants, written sign-off) | Not answered yet | CA-10, CA-11 and the register header remain open |

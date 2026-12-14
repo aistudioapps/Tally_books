@@ -9,6 +9,7 @@ import { getVerifiedUser } from "@/lib/auth/session.next.server";
 import { cn } from "@/lib/utils";
 import { getFinancialYearsView } from "@/modules/financial-years";
 import { CompanyNav } from "../../_components/company-nav";
+import { RetentionLine } from "../audit/_retention/retention-section";
 import { CreateYearForm, LockButton, ReopenForm } from "./year-forms";
 
 export const metadata: Metadata = { title: "Financial years" };
@@ -48,6 +49,7 @@ export default async function FinancialYearsPage({
   if (!view) notFound();
   const canManage = view.permissions.includes("fy.manage");
   const canUnlock = view.permissions.includes("fy.unlock");
+  const closesToReserves = view.yearEndTreatment === "close_to_reserves";
 
   const query = await searchParams;
   const label = one(query.label)?.trim() ?? "";
@@ -68,7 +70,11 @@ export default async function FinancialYearsPage({
       <PageHeader
         title="Financial years"
         back={{ href: `/companies/${companyId}`, label: "Back to the company" }}
-        description="A locked year blocks posting. Year-end carries balances forward automatically: no closing entry is posted. Open a year's year-end page to check it and lock it."
+        description={
+          closesToReserves
+            ? "A locked year blocks posting. This company closes each year to reserves: open a year's year-end page, check it and post the closing journal, which also locks the year."
+            : "A locked year blocks posting. Year-end carries balances forward automatically: no closing entry is posted. Open a year's year-end page to check it and lock it."
+        }
       />
       <CompanyNav companyId={companyId} permissions={view.permissions} current="/financial-years" />
 
@@ -109,7 +115,7 @@ export default async function FinancialYearsPage({
                         Year-end
                       </Link>
                     ) : null}
-                    {canManage && y.status === "open" ? (
+                    {canManage && y.status === "open" && !closesToReserves ? (
                       <LockButton companyId={companyId} yearId={y.id} label={y.label} />
                     ) : null}
                   </div>
@@ -117,8 +123,14 @@ export default async function FinancialYearsPage({
                     <p className="text-muted-foreground text-[13px]">Reason: {y.statusReason}</p>
                   ) : null}
                   {canUnlock && y.status === "locked" ? (
-                    <ReopenForm companyId={companyId} yearId={y.id} label={y.label} />
+                    <ReopenForm
+                      companyId={companyId}
+                      yearId={y.id}
+                      label={y.label}
+                      reversesClosing={closesToReserves}
+                    />
                   ) : null}
+                  <RetentionLine companyId={companyId} yearId={y.id} />
                 </li>
               ))}
             </ul>

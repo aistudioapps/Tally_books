@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { Icon } from "@/components/icons";
 import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/card";
 import { PageContainer } from "@/components/ui/page-container";
-import { getVerifiedUser } from "@/lib/auth/session.next.server";
+import { getVerifiedUser, redirectIfPasswordChangeRequired } from "@/lib/auth/session.next.server";
 import { AcceptInvitation } from "./accept-invitation";
 
 export const metadata: Metadata = { title: "Accept invitation" };
@@ -14,6 +14,7 @@ export const metadata: Metadata = { title: "Accept invitation" };
  */
 export default async function AcceptInvitationPage() {
   const user = await getVerifiedUser();
+  redirectIfPasswordChangeRequired(user); // a temporary password must be replaced first (D-062)
   return (
     <PageContainer narrow className="max-w-md sm:py-12">
       <Card className="rounded-lg">

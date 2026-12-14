@@ -13,6 +13,15 @@
  * every case can be tested without touching the real environment.
  */
 import { z } from "zod";
+import {
+  DEFAULT_SMTP_PORT,
+  checkMailEnv,
+  firstPlatformAdminEmail,
+  isPlainEmailAddress,
+  isSmtpCredential,
+  isSmtpHost,
+  parseSmtpPort,
+} from "./mail-env";
 
 export const LOG_LEVELS = ["debug", "info", "warn", "error", "silent"] as const;
 export type LogLevelSetting = (typeof LOG_LEVELS)[number];
@@ -88,7 +97,24 @@ export function isHttpOrigin(value: string): boolean {
   }
 }
 
-export const INVITATION_DELIVERIES = ["disabled", "capture"] as const;
+const EMAIL_SHAPE = /^[^\s@,;<>()"]{1,64}@[^\s@,;<>()"]{1,255}$/;
+const MAX_PLATFORM_ADMINS = 10;
+
+/**
+ * `PLATFORM_ADMIN_EMAILS` (D-062): a comma-separated list of 1 to 10 e-mail addresses, compared lower-cased. Returns the
+ * normalised list, or `null` for any problem (an empty item, a malformed address, more than ten). The value is never
+ * echoed in an error: a failure names only the variable.
+ */
+export function parsePlatformAdminEmails(value: string): readonly string[] | null {
+  const items = value.split(",").map((item) => item.trim().toLowerCase());
+  if (items.length < 1 || items.length > MAX_PLATFORM_ADMINS) return null;
+  if (!items.every((item) => item.length <= 254 && EMAIL_SHAPE.test(item) && item.split("@")[1]!.includes("."))) {
+    return null;
+  }
+  return Object.freeze([...new Set(items)]);
+}
+
+export const INVITATION_DELIVERIES = ["disabled", "capture", "smtp"] as const;
 export type InvitationDeliverySetting = (typeof INVITATION_DELIVERIES)[number];
 
 const serverSchema = z.object({
@@ -109,6 +135,36 @@ const serverSchema = z.object({
     .string()
     .regex(/^[1-9][0-9]{0,3}$/)
     .optional(),
+  /** Platform administrators (D-062): comma-separated e-mail addresses (1-10). Optional: unset = nobody is one. */
+  PLATFORM_ADMIN_EMAILS: z
+    .string()
+    .refine((value) => parsePlatformAdminEmails(value) !== null)
+    .optional(),
+  /** The Auth service-role / secret key used by ONE module for four administrator operations (D-062). Optional: unset =
+   *  the in-app account creation is OFF. At least 20 characters. A secret: never echoed, logged or sent to the browser. */
+  AUTH_ADMIN_KEY: z.string().min(20).max(2048).optional(),
+  /** Outgoing e-mail through ANY SMTP relay (D-062); all optional, empty = unset = no e-mail. Rules across variables are in
+   *  ./mail-env.ts (host needs a sender, user and password together, production TLS and no local relay). */
+  SMTP_HOST: z.string().refine(isSmtpHost).optional(),
+  SMTP_PORT: z
+    .string()
+    .regex(/^[0-9]{1,5}$/)
+    .optional(),
+  /** `true` = implicit TLS (usually port 465); `false` (default) = STARTTLS (usually port 587). */
+  SMTP_SECURE: z.enum(["true", "false"]).optional(),
+  SMTP_USER: z
+    .string()
+    .refine((v) => isSmtpCredential(v, 256))
+    .optional(),
+  /** A secret: never echoed, logged, or sent to the browser. */
+  SMTP_PASSWORD: z
+    .string()
+    .refine((v) => isSmtpCredential(v, 512))
+    .optional(),
+  /** The sender address (a plain address; the display name is fixed by the application). */
+  MAIL_FROM: z.string().refine(isPlainEmailAddress).optional(),
+  /** Where administrator alerts go; default = the first `PLATFORM_ADMIN_EMAILS` entry. */
+  ADMIN_ALERT_EMAIL: z.string().refine(isPlainEmailAddress).optional(),
 });
 
 export interface ServerEnv {
@@ -123,6 +179,20 @@ export interface ServerEnv {
   readonly APP_ORIGIN: string | undefined;
   /** Operational-log retention in days (1-3650, default 30). Not the retention of the financial audit log (D-038). */
   readonly LOG_RETENTION_DAYS: number;
+  /** Lower-cased, de-duplicated platform administrator e-mail addresses (D-062); empty when unset. */
+  readonly PLATFORM_ADMIN_EMAILS: readonly string[];
+  /** The Auth admin key, or undefined (feature off). Read ONLY by src/lib/auth/admin-api.server.ts (structural test). */
+  readonly AUTH_ADMIN_KEY: string | undefined;
+  /** Outgoing mail (D-062). `SMTP_HOST` undefined = e-mail is not configured. */
+  readonly SMTP_HOST: string | undefined;
+  readonly SMTP_PORT: number;
+  readonly SMTP_SECURE: boolean;
+  readonly SMTP_USER: string | undefined;
+  /** A secret: never log it. */
+  readonly SMTP_PASSWORD: string | undefined;
+  readonly MAIL_FROM: string | undefined;
+  /** Administrator alert recipient (lower-cased): `ADMIN_ALERT_EMAIL`, else the first `PLATFORM_ADMIN_EMAILS` entry. */
+  readonly ADMIN_ALERT_EMAIL: string | undefined;
 }
 
 export type EnvSource = Readonly<Record<string, string | undefined>>;
@@ -167,6 +237,9 @@ export function parseServerEnv(source: EnvSource): ServerEnv {
       issues.push({ name: "APP_ORIGIN", problem: "invalid" });
     if (d.LOG_RETENTION_DAYS !== undefined && Number.parseInt(d.LOG_RETENTION_DAYS, 10) > 3650)
       issues.push({ name: "LOG_RETENTION_DAYS", problem: "invalid" });
+    for (const issue of checkMailEnv(d)) {
+      if (!issues.some((i) => i.name === issue.name && i.problem === issue.problem)) issues.push(issue);
+    }
   }
   if (issues.length > 0 || !parsed.success) throw new EnvValidationError(issues);
 
@@ -179,6 +252,15 @@ export function parseServerEnv(source: EnvSource): ServerEnv {
     INVITATION_DELIVERY,
     APP_ORIGIN,
     LOG_RETENTION_DAYS,
+    PLATFORM_ADMIN_EMAILS,
+    AUTH_ADMIN_KEY,
+    SMTP_HOST,
+    SMTP_PORT,
+    SMTP_SECURE,
+    SMTP_USER,
+    SMTP_PASSWORD,
+    MAIL_FROM,
+    ADMIN_ALERT_EMAIL,
   } = parsed.data;
   const defaultLevel: LogLevelSetting = NODE_ENV === "production" ? "info" : NODE_ENV === "test" ? "silent" : "debug";
   return Object.freeze({
@@ -190,5 +272,15 @@ export function parseServerEnv(source: EnvSource): ServerEnv {
     INVITATION_DELIVERY: INVITATION_DELIVERY ?? "disabled",
     APP_ORIGIN,
     LOG_RETENTION_DAYS: LOG_RETENTION_DAYS === undefined ? 800 : Number.parseInt(LOG_RETENTION_DAYS, 10),
+    PLATFORM_ADMIN_EMAILS:
+      PLATFORM_ADMIN_EMAILS === undefined ? Object.freeze([]) : (parsePlatformAdminEmails(PLATFORM_ADMIN_EMAILS) ?? []),
+    AUTH_ADMIN_KEY,
+    SMTP_HOST,
+    SMTP_PORT: parseSmtpPort(SMTP_PORT) ?? DEFAULT_SMTP_PORT,
+    SMTP_SECURE: SMTP_SECURE === "true",
+    SMTP_USER,
+    SMTP_PASSWORD,
+    MAIL_FROM,
+    ADMIN_ALERT_EMAIL: (ADMIN_ALERT_EMAIL ?? firstPlatformAdminEmail(source))?.toLowerCase(),
   });
 }

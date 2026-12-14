@@ -16,3 +16,15 @@ export class TenantAccessError extends Error {
     this.name = "TenantAccessError";
   }
 }
+
+/**
+ * Thrown by `withUser` / `withTenant` (the database boundary) for a user whose account carries the "must change
+ * password" flag (D-062). Fail closed: such a user may reach only the change-password page and sign-out, never data.
+ * The pages render it as a redirect to `/account/password` (see `src/lib/tenant.server.ts` and the page guards).
+ */
+export class PasswordChangeRequiredError extends Error {
+  constructor() {
+    super("A password change is required before continuing.");
+    this.name = "PasswordChangeRequiredError";
+  }
+}

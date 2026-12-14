@@ -185,6 +185,11 @@ export default async function LedgerStatementPage({
                         >
                           {voucherTypeLabel(line.voucherType)} {line.voucherNumber}
                         </Link>
+                        {line.isYearEndClosing ? (
+                          <Badge variant="info" className="ml-2">
+                            Year-end closing
+                          </Badge>
+                        ) : null}
                       </Td>
                       <Td className="max-w-[13rem] px-3 py-1.5 align-middle xl:max-w-[26rem]">
                         <span className="block truncate" title={narration || undefined}>

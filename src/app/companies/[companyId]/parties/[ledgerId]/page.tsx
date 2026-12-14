@@ -8,7 +8,9 @@ import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/page-header";
 import { Table, TableWrap, TBody, Td, Th, THead } from "@/components/ui/table";
 import { getVerifiedUser } from "@/lib/auth/session.next.server";
+import { gstStateLabel } from "@/lib/gst/states";
 import { Money, formatInr } from "@/lib/money";
+import { getPartyTax } from "@/modules/gst";
 import {
   balanceLabel,
   getPartyView,
@@ -19,6 +21,7 @@ import {
   todayInIndia,
 } from "@/modules/parties";
 import { CompanyNav } from "../../../_components/company-nav";
+import { PartyTaxForm } from "../../settings/gst/gst-forms";
 import { MoneyPanel } from "../money-form";
 import { UnmarkPartyForm } from "../party-forms";
 import { partyInitials } from "../party-model";
@@ -68,6 +71,9 @@ export default async function PartyPage({
   const canPost = view.permissions.includes("vouchers.post");
   const canViewVouchers = view.permissions.includes("vouchers.view");
   const base = `/companies/${companyId}`;
+  // GST details (Phase 4): shown when the company charges tax, or when the party already has some. Needs accounts.view.
+  const tax = await getPartyTax(user, companyId, ledgerId);
+  const showTax = tax !== null && (tax.companyCharges || tax.gstin !== null || tax.stateCode !== null);
   const action = Array.isArray(sp.action) ? sp.action[0] : sp.action;
   const initial = isDirection(action) ? action : null;
   // The type and code are in the card below; the header says where the ledger sits in the chart.
@@ -222,6 +228,40 @@ export default async function PartyPage({
                 </TBody>
               </Table>
             </TableWrap>
+          )}
+        </section>
+      ) : null}
+
+      {tax && showTax ? (
+        <section aria-labelledby="party-gst-heading" className="bg-card space-y-3 rounded-lg border p-4 sm:p-5">
+          <div className="space-y-0.5">
+            <h2 id="party-gst-heading" className="text-[15px] font-semibold">
+              GST details
+            </h2>
+            <p className="text-muted-foreground max-w-3xl text-[13px]">
+              Optional. The GSTIN is printed on a Tax Invoice. The state decides whether an invoice charges CGST and
+              SGST (same state as your company) or IGST (another state); a party with no state is treated as being in
+              your company&apos;s state. Not verified by a Chartered Accountant.
+            </p>
+          </div>
+          {canManage ? (
+            <PartyTaxForm
+              companyId={companyId}
+              ledgerId={party.id}
+              current={{ gstin: tax.gstin ?? "", state: tax.stateCode ?? "" }}
+              companyState={tax.companyState}
+            />
+          ) : (
+            <dl className="grid gap-x-8 gap-y-2 text-sm sm:grid-cols-2" data-testid="party-gst-current">
+              <div>
+                <dt className="text-muted-foreground text-xs font-medium">GSTIN</dt>
+                <dd className="font-medium tabular-nums">{tax.gstin ?? "None"}</dd>
+              </div>
+              <div>
+                <dt className="text-muted-foreground text-xs font-medium">State</dt>
+                <dd className="font-medium">{tax.stateCode ? gstStateLabel(tax.stateCode) : "Not set"}</dd>
+              </div>
+            </dl>
           )}
         </section>
       ) : null}

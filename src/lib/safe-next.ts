@@ -9,6 +9,15 @@ const COMPANY_PATH =
 
 export function safeNextPath(value: unknown): string {
   if (typeof value !== "string" || value.length > 120) return DEFAULT_AFTER_SIGN_IN;
-  if (value === "/invitations/accept" || value === "/companies" || value === "/companies/new") return value;
+  if (
+    value === "/invitations/accept" ||
+    value === "/companies" ||
+    value === "/companies/new" ||
+    value === "/admin" ||
+    value === "/admin/users" ||
+    value === "/account/password"
+  ) {
+    return value;
+  }
   return COMPANY_PATH.test(value) ? value : DEFAULT_AFTER_SIGN_IN;
 }

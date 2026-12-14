@@ -180,6 +180,7 @@ export default async function VouchersPage({
           reversedBy={v.reversedBy}
           reverses={v.reverses}
           replaces={v.replaces}
+          isYearEndClosing={v.isYearEndClosing}
           className="flex-nowrap"
         />
       ),

@@ -41,6 +41,10 @@ export function LedgerPicker({
   dataLine,
   onSelect,
   onPicked,
+  cell = "ledger",
+  noun = "ledger",
+  placeholder = "Type to find a ledger",
+  emptyHint = "New ledgers are added in Accounts.",
 }: {
   id: string;
   options: readonly LedgerChoice[];
@@ -55,6 +59,14 @@ export function LedgerPicker({
   onSelect: (ledgerId: string) => void;
   /** Called after a ledger was picked from the list, so the grid can move on to the next cell. */
   onPicked: () => void;
+  /** The cell name the grid's keyboard handling looks for ("ledger"); the invoice grid reuses this picker for items. */
+  cell?: string;
+  /** What the options are called in the texts ("ledger"). */
+  noun?: string;
+  /** The hint inside the empty field ("Type to find a ledger"). */
+  placeholder?: string;
+  /** What to do when nothing matches ("New ledgers are added in Accounts."). */
+  emptyHint?: string;
 }) {
   const listId = useId();
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -136,7 +148,7 @@ export function LedgerPicker({
       <input
         id={id}
         data-line={dataLine}
-        data-cell="ledger"
+        data-cell={cell}
         role="combobox"
         aria-expanded={open}
         aria-controls={open ? listId : undefined}
@@ -148,7 +160,7 @@ export function LedgerPicker({
         spellCheck={false}
         value={text}
         title={selected ? `${selected.name}: ${selected.path}` : undefined}
-        placeholder="Type to find a ledger"
+        placeholder={placeholder}
         className={CELL_INPUT}
         onChange={(event) => {
           setText(event.target.value);
@@ -170,14 +182,14 @@ export function LedgerPicker({
       />
       {notInList ? (
         <p className="text-destructive px-1 pt-1 text-xs @2xl:px-2.5">
-          This ledger is no longer active. Choose another.
+          This {noun} is no longer active. Choose another.
         </p>
       ) : null}
       {open ? (
         <ul
           id={listId}
           role="listbox"
-          aria-label="Matching ledgers"
+          aria-label={`Matching ${noun}s`}
           className={cn(
             "bg-popover text-popover-foreground absolute left-0 z-30 max-h-72 w-full min-w-72 overflow-y-auto rounded-lg border p-1 shadow-md @2xl:min-w-80",
             upwards ? "bottom-full mb-1" : "top-full mt-1",
@@ -185,7 +197,7 @@ export function LedgerPicker({
         >
           {results.length === 0 ? (
             <li role="presentation" className="text-muted-foreground px-3 py-2 text-sm">
-              No ledger matches &ldquo;{text.trim()}&rdquo;. New ledgers are added in Accounts.
+              No {noun} matches &ldquo;{text.trim()}&rdquo;. {emptyHint}
             </li>
           ) : (
             results.map((option, index) => {

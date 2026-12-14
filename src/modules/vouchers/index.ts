@@ -35,13 +35,17 @@ export {
   INVOICE_VOUCHER_TYPES,
   isDisplayVoucherType,
   isInvoiceVoucherType,
+  isNoteVoucherType,
+  isStockVoucherType,
   isVoucherNotice,
   isVoucherStatus,
   isVoucherType,
   MAX_LIST_LIMIT,
+  NOTE_VOUCHER_TYPES,
   numberLabel,
   readableDate,
   readableDateTime,
+  STOCK_VOUCHER_TYPES,
   todayInIndia,
   TYPE_GUIDANCE,
   VOUCHER_NOTICES,
@@ -51,7 +55,9 @@ export {
   VOUCHER_TYPES,
   type DisplayVoucherType,
   type InvoiceVoucherType,
+  type NoteVoucherType,
   type NumberFormat,
+  type StockVoucherType,
   type VoucherNotice,
   type VoucherStatus,
   type VoucherType,
@@ -102,6 +108,8 @@ export interface VoucherSummary {
   reversedBy: VoucherRef | null;
   reverses: VoucherRef | null;
   replaces: VoucherRef | null;
+  /** The year-end closing journal of a company on `close_to_reserves`, or the reversal of one (D-061). */
+  isYearEndClosing: boolean;
 }
 
 export interface VoucherListFilters {
@@ -194,12 +202,14 @@ export async function getVoucherList(
         reverses_number: string | null;
         replaces_id: string | null;
         replaces_number: string | null;
+        is_year_end_closing: boolean;
       }[]
     >`
       WITH picked AS (
         SELECT v.id, v.voucher_type, v.status, v.number, v.voucher_date, v.created_at, v.narration,
-               v.replaces_voucher_id,
-               coalesce((SELECT sum(l.debit) FROM app.voucher_lines l WHERE l.company_id = v.company_id AND l.voucher_id = v.id), 0.00) AS total,
+               v.replaces_voucher_id, v.is_year_end_closing,
+               coalesce((SELECT sum(l.debit) FROM app.voucher_lines l WHERE l.company_id = v.company_id AND l.voucher_id = v.id
+                           AND (l.line_kind IN ('normal', 'tax') OR v.voucher_type = 'stock_adjustment')), 0.00) AS total,
                nullif(substring(v.number from '[0-9]+$'), '')::numeric AS number_seq
           FROM app.vouchers v
          WHERE v.company_id = app.current_company_id()
@@ -225,7 +235,8 @@ export async function getVoucherList(
              o.total::numeric(18,2)::text AS total,
              rev.reversal_id::text AS reversed_by_id, rvv.number AS reversed_by_number,
              rr.original_id::text AS reverses_id, ro.number AS reverses_number,
-             o.replaces_voucher_id::text AS replaces_id, rp.number AS replaces_number
+             o.replaces_voucher_id::text AS replaces_id, rp.number AS replaces_number,
+             o.is_year_end_closing
         FROM (SELECT r.* FROM ranked r WHERE r.ord > ${offset}::int AND r.ord <= ${offset + limit}::int) o
         LEFT JOIN app.voucher_reversals rev ON rev.original_id = o.id
         LEFT JOIN app.vouchers rvv ON rvv.id = rev.reversal_id
@@ -248,6 +259,7 @@ export async function getVoucherList(
               reversedBy: ref(r.reversed_by_id, r.reversed_by_number),
               reverses: ref(r.reverses_id, r.reverses_number),
               replaces: ref(r.replaces_id, r.replaces_number),
+              isYearEndClosing: r.is_year_end_closing,
             },
           ]
         : [],
@@ -281,6 +293,11 @@ export interface VoucherLine {
   debit: string;
   credit: string;
   narration: string | null;
+  /**
+   * `stock_cost` = a SYSTEM line written at posting (cost of goods sold against Inventory, D-064); `tax` = a GST line of an
+   * invoice (output or input CGST, SGST, IGST; Phase 4). Neither is ever typed by a person.
+   */
+  kind: "normal" | "stock_cost" | "tax";
 }
 
 export interface VoucherDetail {
@@ -303,6 +320,9 @@ export interface VoucherDetail {
   replaces: VoucherRef | null;
   /** The live (draft or posted) replacement of this voucher, if one was created. */
   replacedBy: (VoucherRef & { status: VoucherStatus }) | null;
+  /** The year-end closing journal of a company on `close_to_reserves`, or the reversal of one (D-061). It can only be
+   *  undone by re-opening the financial year: it is never reversed or replaced on its own. */
+  isYearEndClosing: boolean;
 }
 
 export interface VoucherView {
@@ -338,6 +358,7 @@ export async function getVoucher(
         replaced_by_id: string | null;
         replaced_by_number: string | null;
         replaced_by_status: string | null;
+        is_year_end_closing: boolean;
       }[]
     >`
       SELECT v.id::text AS id, v.voucher_type AS type, v.status, v.number, v.voucher_date::text AS date, v.narration,
@@ -345,7 +366,8 @@ export async function getVoucher(
              rr.original_id::text AS reverses_id, ro.number AS reverses_number, rr.reason AS reverses_reason,
              rev.reversal_id::text AS reversed_by_id, rvv.number AS reversed_by_number, rev.reason AS reversed_by_reason,
              v.replaces_voucher_id::text AS replaces_id, rp.number AS replaces_number,
-             repl.id::text AS replaced_by_id, repl.number AS replaced_by_number, repl.status AS replaced_by_status
+             repl.id::text AS replaced_by_id, repl.number AS replaced_by_number, repl.status AS replaced_by_status,
+             v.is_year_end_closing
         FROM app.vouchers v
         LEFT JOIN app.voucher_reversals rr ON rr.reversal_id = v.id
         LEFT JOIN app.vouchers ro ON ro.id = rr.original_id
@@ -365,10 +387,11 @@ export async function getVoucher(
         debit: string;
         credit: string;
         narration: string | null;
+        line_kind: string;
       }[]
     >`
       SELECT l.line_no::int AS line_no, l.ledger_id::text AS ledger_id, g.name AS ledger_name, g.is_active AS ledger_active,
-             l.debit::numeric(18,2)::text AS debit, l.credit::numeric(18,2)::text AS credit, l.narration
+             l.debit::numeric(18,2)::text AS debit, l.credit::numeric(18,2)::text AS credit, l.narration, l.line_kind
         FROM app.voucher_lines l
         LEFT JOIN app.ledgers g ON g.company_id = l.company_id AND g.id = l.ledger_id
        WHERE l.voucher_id = ${voucherId}::uuid AND l.company_id = app.current_company_id()
@@ -382,6 +405,7 @@ export async function getVoucher(
       debit: l.debit,
       credit: l.credit,
       narration: l.narration,
+      kind: l.line_kind === "stock_cost" ? "stock_cost" : l.line_kind === "tax" ? "tax" : "normal",
     }));
 
     const reverses = ref(row.reverses_id, row.reverses_number);
@@ -406,6 +430,7 @@ export async function getVoucher(
           replacedBy && isVoucherStatus(row.replaced_by_status)
             ? { ...replacedBy, status: row.replaced_by_status }
             : null,
+        isYearEndClosing: row.is_year_end_closing,
       },
       permissions: [...permissions].sort(),
     };

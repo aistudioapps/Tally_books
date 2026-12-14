@@ -281,6 +281,15 @@ export async function collectInventory(client) {
     migrations = rows;
   }
 
+  const catalog = await collectCatalog(client);
+  return { tables, sequences, migrations, catalog };
+}
+
+/**
+ * The catalog fingerprint alone (no row is read, so any role that can read the system catalogs may call it). Split out of
+ * collectInventory unchanged, for the hosted provisioning tool's `--verify` (scripts/hosted/provision.mjs).
+ */
+export async function collectCatalog(client) {
   const catRes = await client.query(CATALOG_SQL, [SCHEMAS]);
   const catalog = {};
   for (const { cat, item, h, l } of catRes.rows) {
@@ -293,7 +302,7 @@ export async function collectInventory(client) {
     const lines = Object.entries(c.items).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
     c.sha256 = sha256Hex(lines.map(([k, v]) => `${k}=${v}`).join("\n"));
   }
-  return { tables, sequences, migrations, catalog };
+  return catalog;
 }
 
 /** Names that differ between two item maps, as short readable lists. */

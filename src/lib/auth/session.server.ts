@@ -28,6 +28,10 @@ export interface AuthUser {
   email?: string;
   email_confirmed_at?: string;
   is_anonymous?: boolean;
+  /** Writable only with the service key (D-062); the user cannot edit it. Only `must_change_password === true` is read. */
+  app_metadata?: { must_change_password?: unknown } | null;
+  /** Writable by the user: read only for the display name (D-063), never for any decision. */
+  user_metadata?: { full_name?: unknown } | null;
 }
 export interface AuthSessionData {
   access_token: string;
@@ -95,6 +99,8 @@ export async function verifyAccessToken(
       email: user.email ? user.email.trim().toLowerCase() : null,
       emailConfirmed: Boolean(user.email_confirmed_at),
       accessToken: token,
+      mustChangePassword: user.app_metadata?.must_change_password === true, // strict boolean (D-062)
+      fullName: user.user_metadata?.full_name,
     });
   } catch {
     return null; // an id that is not a UUID is not one of ours

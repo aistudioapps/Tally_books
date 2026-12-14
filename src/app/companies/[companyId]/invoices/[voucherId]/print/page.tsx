@@ -3,7 +3,8 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { Icon } from "@/components/icons";
 import { getVerifiedUser } from "@/lib/auth/session.next.server";
-import { Money } from "@/lib/money";
+import { gstStateLabel } from "@/lib/gst/states";
+import { displayRate, Money } from "@/lib/money";
 import {
   getInvoice,
   INVOICE_DOCUMENT_TITLES,
@@ -29,6 +30,12 @@ const CELL = "border-b border-foreground/20 px-1 py-1.5 align-top sm:px-2";
  * none is specified, CA-08), the document, its number, dates, party, lines, subtotal, round off, total, the total in words
  * and the sentence that no GST is applied. Everything around it (top bar, sidebar, breadcrumbs, the toolbar below) is
  * hidden when printing. A draft prints too and says "Draft".
+ *
+ * A TAXED document (Phase 4, D-065; `invoice.gst` is set: the company was Regular with a GSTIN and a line carried a rate) prints
+ * a different layout from the same saved data: a sales invoice is titled "Tax Invoice", and every taxed document shows the
+ * supplier's and the recipient's GSTIN and state, the place of supply, an HSN/SAC and rate on each line, the tax summary by
+ * rate (CGST + SGST or IGST), the tax, the round off and the total, and the total in words. The layout and wording are NOT
+ * verified by a Chartered Accountant. An untaxed document prints exactly as before.
  */
 export default async function PrintInvoicePage({
   params,
@@ -42,7 +49,10 @@ export default async function PrintInvoicePage({
   const view = await getInvoice(user, companyId, voucherId);
   if (!view) notFound();
   const { invoice, companyName } = view;
-  const title = INVOICE_DOCUMENT_TITLES[invoice.kind];
+  const gst = invoice.gst;
+  const title = gst && invoice.kind === "sales" ? "Tax Invoice" : INVOICE_DOCUMENT_TITLES[invoice.kind];
+  // With GST the line table has two more columns (HSN/SAC and rate) before the amount, and the party block names the GSTINs.
+  const spanBeforeAmount = gst ? 6 : 4;
   const stateWord =
     invoice.status === "draft"
       ? VOUCHER_STATUS_LABELS.draft
@@ -73,7 +83,18 @@ export default async function PrintInvoicePage({
             <p className="text-lg font-semibold break-words" data-testid="print-company">
               {companyName}
             </p>
-            <h1 className="mt-1 text-2xl font-semibold tracking-tight">{title}</h1>
+            {gst ? (
+              <p className="text-sm" data-testid="print-supplier">
+                {invoice.kind === "sales" ? "GSTIN" : "Recipient GSTIN"}:{" "}
+                <span className="font-medium tabular-nums" data-testid="print-company-gstin">
+                  {gst.companyGstin}
+                </span>
+                , {gstStateLabel(gst.companyState)}
+              </p>
+            ) : null}
+            <h1 className="mt-1 text-2xl font-semibold tracking-tight" data-testid="print-title">
+              {title}
+            </h1>
             {stateWord ? (
               <p className="mt-1 text-sm font-semibold tracking-wide uppercase" data-testid="print-state">
                 {stateWord}
@@ -95,6 +116,22 @@ export default async function PrintInvoicePage({
         <section aria-label="Party" className="text-sm">
           <p className="text-muted-foreground text-xs font-medium">{INVOICE_PARTY_LABELS[invoice.kind]}</p>
           <p className="text-base font-semibold break-words">{invoice.party.name}</p>
+          {gst ? (
+            <>
+              <p className="mt-0.5" data-testid="print-party-gstin">
+                {invoice.kind === "sales" ? "Customer GSTIN" : "Supplier GSTIN"}:{" "}
+                {gst.partyGstin ? (
+                  <span className="font-medium tabular-nums">{gst.partyGstin}</span>
+                ) : (
+                  <span className="text-muted-foreground">none recorded (unregistered)</span>
+                )}
+                {gst.partyState ? `, ${gstStateLabel(gst.partyState)}` : ""}
+              </p>
+              <p className="mt-0.5" data-testid="print-place">
+                Place of supply: <span className="font-medium">{gstStateLabel(gst.place)}</span>
+              </p>
+            </>
+          ) : null}
           {invoice.kind === "purchase" && invoice.partyReference ? (
             <p className="text-muted-foreground mt-0.5">
               Supplier bill number: <span className="text-foreground font-medium">{invoice.partyReference}</span>
@@ -113,6 +150,11 @@ export default async function PrintInvoicePage({
                 <th scope="col" className="px-1 py-1.5 font-semibold sm:px-2">
                   Description
                 </th>
+                {gst ? (
+                  <th scope="col" className="px-1 py-1.5 font-semibold whitespace-nowrap sm:px-2">
+                    HSN/SAC
+                  </th>
+                ) : null}
                 <th scope="col" className="px-1 py-1.5 text-right font-semibold whitespace-nowrap sm:px-2">
                   <span aria-hidden="true" className="sm:hidden">
                     Qty
@@ -122,8 +164,14 @@ export default async function PrintInvoicePage({
                 <th scope="col" className="px-1 py-1.5 text-right font-semibold whitespace-nowrap sm:px-2">
                   Rate<span className="sr-only sm:not-sr-only"> (₹)</span>
                 </th>
+                {gst ? (
+                  <th scope="col" className="px-1 py-1.5 text-right font-semibold whitespace-nowrap sm:px-2">
+                    Tax rate
+                  </th>
+                ) : null}
                 <th scope="col" className="px-1 py-1.5 text-right font-semibold whitespace-nowrap sm:px-2">
-                  Amount<span className="sr-only sm:not-sr-only"> (₹)</span>
+                  {gst ? "Taxable value" : "Amount"}
+                  <span className="sr-only sm:not-sr-only"> (₹)</span>
                 </th>
               </tr>
             </thead>
@@ -132,16 +180,22 @@ export default async function PrintInvoicePage({
                 <tr key={l.lineNo}>
                   <td className={`${CELL} text-center tabular-nums`}>{l.lineNo}</td>
                   <td className={`${CELL} break-words`}>{l.description}</td>
+                  {gst ? <td className={`${CELL} whitespace-nowrap tabular-nums`}>{l.hsnSac ?? "—"}</td> : null}
                   <td className={`${CELL} text-right whitespace-nowrap tabular-nums`}>{showQuantity(l.quantity)}</td>
                   <td className={`${CELL} text-right whitespace-nowrap tabular-nums`}>{showAmount(l.rate)}</td>
+                  {gst ? (
+                    <td className={`${CELL} text-right whitespace-nowrap tabular-nums`}>
+                      {l.taxRatePercent ? `${displayRate(l.taxRatePercent)}%` : "—"}
+                    </td>
+                  ) : null}
                   <td className={`${CELL} text-right whitespace-nowrap tabular-nums`}>{showAmount(l.amount)}</td>
                 </tr>
               ))}
             </tbody>
             <tfoot>
               <tr>
-                <th scope="row" colSpan={4} className="px-1 py-1.5 text-right font-medium sm:px-2">
-                  Subtotal
+                <th scope="row" colSpan={spanBeforeAmount} className="px-1 py-1.5 text-right font-medium sm:px-2">
+                  {gst ? "Taxable value" : "Subtotal"}
                 </th>
                 <td
                   className="px-1 py-1.5 text-right whitespace-nowrap tabular-nums sm:px-2"
@@ -150,8 +204,21 @@ export default async function PrintInvoicePage({
                   {showAmount(invoice.subtotal)}
                 </td>
               </tr>
+              {gst ? (
+                <tr>
+                  <th scope="row" colSpan={spanBeforeAmount} className="px-1 py-1.5 text-right font-medium sm:px-2">
+                    Tax ({gst.interstate ? "IGST" : "CGST + SGST"})
+                  </th>
+                  <td
+                    className="px-1 py-1.5 text-right whitespace-nowrap tabular-nums sm:px-2"
+                    data-testid="print-tax-total"
+                  >
+                    {showAmount(invoice.taxTotal)}
+                  </td>
+                </tr>
+              ) : null}
               <tr>
-                <th scope="row" colSpan={4} className="px-1 py-1.5 text-right font-medium sm:px-2">
+                <th scope="row" colSpan={spanBeforeAmount} className="px-1 py-1.5 text-right font-medium sm:px-2">
                   Round off
                 </th>
                 <td
@@ -162,7 +229,7 @@ export default async function PrintInvoicePage({
                 </td>
               </tr>
               <tr className="border-t border-foreground/40 text-base font-semibold">
-                <th scope="row" colSpan={4} className="px-1 py-2 text-right font-semibold sm:px-2">
+                <th scope="row" colSpan={spanBeforeAmount} className="px-1 py-2 text-right font-semibold sm:px-2">
                   Total
                 </th>
                 <td className="px-1 py-2 text-right whitespace-nowrap tabular-nums sm:px-2" data-testid="print-total">
@@ -173,12 +240,65 @@ export default async function PrintInvoicePage({
           </table>
         </div>
 
+        {gst ? (
+          <section aria-label="Tax summary" className="text-xs sm:text-[13px]" data-testid="print-tax-summary">
+            <h2 className="mb-1 text-sm font-semibold">Tax summary</h2>
+            <div className="overflow-x-auto print:overflow-visible">
+              <table className="w-full border-collapse text-left">
+                <caption className="sr-only">Tax by rate: taxable value, CGST, SGST and IGST</caption>
+                <thead>
+                  <tr className="border-y border-foreground/40">
+                    <th scope="col" className="px-1 py-1.5 font-semibold sm:px-2">
+                      Rate
+                    </th>
+                    <th scope="col" className="px-1 py-1.5 text-right font-semibold sm:px-2">
+                      Taxable value (₹)
+                    </th>
+                    <th scope="col" className="px-1 py-1.5 text-right font-semibold sm:px-2">
+                      CGST (₹)
+                    </th>
+                    <th scope="col" className="px-1 py-1.5 text-right font-semibold sm:px-2">
+                      SGST (₹)
+                    </th>
+                    <th scope="col" className="px-1 py-1.5 text-right font-semibold sm:px-2">
+                      IGST (₹)
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {gst.rows.map((r) => (
+                    <tr key={r.ratePercent} data-testid={`print-tax-row-${displayRate(r.ratePercent)}`}>
+                      <td className={CELL}>{displayRate(r.ratePercent)}%</td>
+                      <td className={`${CELL} text-right whitespace-nowrap tabular-nums`}>{showAmount(r.taxable)}</td>
+                      <td className={`${CELL} text-right whitespace-nowrap tabular-nums`}>{showAmount(r.cgst)}</td>
+                      <td className={`${CELL} text-right whitespace-nowrap tabular-nums`}>{showAmount(r.sgst)}</td>
+                      <td className={`${CELL} text-right whitespace-nowrap tabular-nums`}>{showAmount(r.igst)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        ) : null}
+
         <p className="text-sm font-medium" data-testid="print-words">
           {invoice.totalInWords}
         </p>
 
         <footer className="border-t pt-3 text-xs print:border-foreground/40">
-          <p data-testid="print-gst-note">{NO_GST_NOTE}</p>
+          {gst ? (
+            <p data-testid="print-gst-note-taxed">
+              {gst.interstate
+                ? "Tax is charged as IGST at the full rate because the place of supply is another state."
+                : "Tax is charged as CGST and SGST, each at half the rate, because the place of supply is the supplier's state."}{" "}
+              {gst.taxRounding === "invoice_total_only"
+                ? "Tax is worked out once for each rate and rounded half-up to the paisa; only the total is rounded to the whole rupee."
+                : "Tax is worked out line by line, each rounded half-up to the paisa; only the total is rounded to the whole rupee."}{" "}
+              The layout and wording of this document are not verified by a Chartered Accountant.
+            </p>
+          ) : (
+            <p data-testid="print-gst-note">{NO_GST_NOTE}</p>
+          )}
         </footer>
       </article>
     </div>

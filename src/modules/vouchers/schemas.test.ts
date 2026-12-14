@@ -203,8 +203,9 @@ describe("numberFormatSchema", () => {
     // the invoice types are numbered too (Phase 3a); a type that is not a voucher type at all is refused
     expect(numberFormatSchema.safeParse({ type: "sales", prefix: "INV-", minDigits: "3" }).success).toBe(true);
     expect(numberFormatSchema.safeParse({ type: "purchase", prefix: "", minDigits: "1" }).success).toBe(true);
-    expect(token(numberFormatSchema, { type: "credit_note", prefix: "", minDigits: "3" })).toBe(
-      "kg_invalid_voucher_type",
-    );
+    // credit notes and debit notes are numbered too (Phase 3d, D-068)
+    expect(numberFormatSchema.safeParse({ type: "credit_note", prefix: "CN-", minDigits: "3" }).success).toBe(true);
+    expect(numberFormatSchema.safeParse({ type: "debit_note", prefix: "DN-", minDigits: "3" }).success).toBe(true);
+    expect(token(numberFormatSchema, { type: "refund", prefix: "", minDigits: "3" })).toBe("kg_invalid_voucher_type");
   });
 });

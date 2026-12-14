@@ -19,6 +19,8 @@ export interface DayBookRow {
   debit: string;
   credit: string;
   lineNarration: string | null;
+  /** The year-end closing journal of a company on `close_to_reserves`, or the reversal of one (D-061). Absent = false. */
+  isYearEndClosing?: boolean;
 }
 
 /** Totals over ALL posted vouchers of the period, computed by the database (not only the ones shown). */
@@ -46,6 +48,8 @@ export interface DayBookVoucher {
   lines: DayBookLine[];
   debit: string;
   credit: string;
+  /** Shown as a "Year-end closing" badge. */
+  isYearEndClosing: boolean;
 }
 
 export interface DayBook {
@@ -76,6 +80,7 @@ export function groupDayBook(rows: readonly DayBookRow[]): DayBookVoucher[] {
         lines: [],
         debit: "0.00",
         credit: "0.00",
+        isYearEndClosing: row.isYearEndClosing === true,
       };
       vouchers.push(current);
     }

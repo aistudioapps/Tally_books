@@ -127,6 +127,7 @@ afterAll(async () => {
       [ids.companies, ids.users, entity],
     );
     for (const table of [
+      "company_policies",
       "invoice_lines",
       "invoices",
       "invoice_settings",
@@ -253,6 +254,18 @@ describe("a sales invoice from draft to paid", () => {
         ledgerId: incomeLedger,
         ledgerName: "Sales",
         ledgerActive: true,
+        // D-064: a line without an item carries empty item fields.
+        itemId: null,
+        itemName: null,
+        itemUnit: null,
+        // D-065: a line without tax carries empty tax fields.
+        taxRateId: null,
+        taxRatePercent: null,
+        taxRateName: null,
+        hsnSac: null,
+        cgst: null,
+        sgst: null,
+        igst: null,
       },
       {
         lineNo: 2,
@@ -263,6 +276,16 @@ describe("a sales invoice from draft to paid", () => {
         ledgerId: incomeLedger,
         ledgerName: "Sales",
         ledgerActive: true,
+        itemId: null,
+        itemName: null,
+        itemUnit: null,
+        taxRateId: null,
+        taxRatePercent: null,
+        taxRateName: null,
+        hsnSac: null,
+        cgst: null,
+        sgst: null,
+        igst: null,
       },
     ]);
     expect(invoice.postings.map((p) => [p.ledgerName, p.debit, p.credit])).toEqual([

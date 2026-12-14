@@ -101,6 +101,7 @@ export async function createInvitation(
       inviterName: result.value.info.inviter_name,
       link,
       expiresAt: result.value.info.expires_at,
+      invitationId: result.value.id, // not secret: only for the failure log line and the administrator alert
     });
     delivered = outcome.delivered;
   } catch {

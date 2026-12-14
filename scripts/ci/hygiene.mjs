@@ -44,7 +44,7 @@ export const RULES = [
   },
   {
     id: "database-or-dump",
-    test: (f) => /\.(sqlite3?|db|db-journal|dump|backup|bak|pgdump)$/i.test(f) || /\.sql\.(gz|zst)$/i.test(f),
+    test: (f) => /\.(sqlite3?|db|db-journal|dump|backup|bak|pgdump|kgbak)$/i.test(f) || /\.sql\.(gz|zst)$/i.test(f),
     why: "database file, dump or backup (may contain customer/financial data)",
   },
   {

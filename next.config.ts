@@ -23,6 +23,10 @@ const nextConfig: NextConfig = {
     return [{ source: "/:path*", headers: staticSecurityHeaders(isProduction).map((h) => ({ ...h })) }];
   },
   reactStrictMode: true,
+  // The production build type-checks the application only (tsconfig.build.json): test files and the shared test data in
+  // `tests/` are not part of it. A Vercel build removes `tests/` (`.vercelignore`) and failed on a test file that imports
+  // from it (2026-12-10). `pnpm typecheck` still checks everything with tsconfig.json.
+  typescript: { tsconfigPath: "tsconfig.build.json" },
   // Do not advertise the framework in an `X-Powered-By` response header.
   poweredByHeader: false,
   // The parent folder of this repository contains an unrelated project with its own

@@ -28,6 +28,9 @@ describe("parseServerEnv", () => {
       INVITATION_DELIVERY: "disabled", // safe default: nothing is sent (D-039)
       APP_ORIGIN: undefined,
       LOG_RETENTION_DAYS: 800,
+      SMTP_PORT: 587, // outgoing mail: STARTTLS port; everything else about mail is unset by default (D-062)
+      SMTP_SECURE: false,
+      PLATFORM_ADMIN_EMAILS: [], // nobody is a platform administrator unless listed (D-062)
     });
     expect(Object.isFrozen(env)).toBe(true);
   });
@@ -103,6 +106,9 @@ describe("parseServerEnv", () => {
       { ...BASE, NODE_ENV: "production", DATABASE_URL: `postgresql://postgres:${SENTINEL}@127.0.0.1:5432/postgres` },
       { ...BASE, NODE_ENV: "production", DATABASE_URL: `not a url ${SENTINEL}` },
       { ...BASE, NODE_ENV: "production", AUTH_API_URL: `http://user:${SENTINEL}@127.0.0.1:9999` },
+      // an over-long admin key, and an administrator list with a malformed item (D-062)
+      { ...BASE, NODE_ENV: "production", AUTH_ADMIN_KEY: SENTINEL.repeat(100) },
+      { ...BASE, NODE_ENV: "production", PLATFORM_ADMIN_EMAILS: `ok@example.test, ${SENTINEL}` },
     ];
     for (const source of sources) {
       try {
@@ -198,5 +204,70 @@ describe("browser-exposure guard (INV-10)", () => {
     expect(problems({ ...BASE, NODE_ENV: "production", NEXT_PUBLIC_SECRET: "x" })).toEqual([
       { name: "NEXT_PUBLIC_SECRET", problem: "forbidden_public" },
     ]);
+  });
+});
+
+describe("PLATFORM_ADMIN_EMAILS and AUTH_ADMIN_KEY (D-062)", () => {
+  const env = (extra: Record<string, string>) => parseServerEnv({ ...BASE, NODE_ENV: "production", ...extra });
+  const KEY = "k".repeat(20);
+
+  it("both are optional: unset means nobody is an administrator and in-app account creation is off", () => {
+    const e = env({});
+    expect(e.PLATFORM_ADMIN_EMAILS).toEqual([]);
+    expect(e.AUTH_ADMIN_KEY).toBeUndefined();
+    expect(env({ PLATFORM_ADMIN_EMAILS: "  ", AUTH_ADMIN_KEY: "" }).PLATFORM_ADMIN_EMAILS).toEqual([]);
+  });
+
+  it("the administrator list is trimmed, lower-cased and de-duplicated", () => {
+    expect(
+      env({ PLATFORM_ADMIN_EMAILS: " Alice@Example.TEST , bob@example.test,alice@example.test " })
+        .PLATFORM_ADMIN_EMAILS,
+    ).toEqual(["alice@example.test", "bob@example.test"]);
+  });
+
+  it("accepts one to ten addresses and no more", () => {
+    const many = (n: number) => Array.from({ length: n }, (_, i) => `admin${i}@example.test`).join(",");
+    expect(env({ PLATFORM_ADMIN_EMAILS: many(10) }).PLATFORM_ADMIN_EMAILS).toHaveLength(10);
+    expect(problems({ ...BASE, NODE_ENV: "production", PLATFORM_ADMIN_EMAILS: many(11) })).toEqual([
+      { name: "PLATFORM_ADMIN_EMAILS", problem: "invalid" },
+    ]);
+  });
+
+  it.each([
+    ["an empty item", "a@example.test,,b@example.test"],
+    ["a trailing comma", "a@example.test,"],
+    ["no @", "alice.example.test"],
+    ["no domain dot", "alice@localhost"],
+    ["a display name", "Alice <a@example.test>"],
+    ["a space inside an address", "a b@example.test"],
+    ["a semicolon list", "a@example.test;b@example.test"],
+  ])("rejects %s with the variable name only", (_name, value) => {
+    expect(problems({ ...BASE, NODE_ENV: "production", PLATFORM_ADMIN_EMAILS: value })).toEqual([
+      { name: "PLATFORM_ADMIN_EMAILS", problem: "invalid" },
+    ]);
+  });
+
+  it("the admin key needs at least 20 characters and passes through unchanged", () => {
+    expect(env({ AUTH_ADMIN_KEY: KEY }).AUTH_ADMIN_KEY).toBe(KEY);
+    expect(problems({ ...BASE, NODE_ENV: "production", AUTH_ADMIN_KEY: "k".repeat(19) })).toEqual([
+      { name: "AUTH_ADMIN_KEY", problem: "invalid" },
+    ]);
+  });
+
+  it("a malformed key or list fails boot without echoing the value", () => {
+    for (const source of [
+      { ...BASE, NODE_ENV: "production", AUTH_ADMIN_KEY: "short-SENTINEL" },
+      { ...BASE, NODE_ENV: "production", PLATFORM_ADMIN_EMAILS: "not-an-email-SENTINEL" },
+    ]) {
+      try {
+        parseServerEnv(source);
+        throw new Error("expected failure");
+      } catch (error) {
+        const e = error as EnvValidationError;
+        expect(e).toBeInstanceOf(EnvValidationError);
+        expect(e.message).not.toContain("SENTINEL");
+        expect(JSON.stringify(e.issues)).not.toContain("SENTINEL");
+      }
+    }
   });
 });

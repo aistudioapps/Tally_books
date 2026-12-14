@@ -21,8 +21,10 @@ import {
   type InvoiceDetail,
   type InvoiceNotice,
 } from "@/modules/invoices";
+import { listNotesOfInvoice } from "@/modules/credit-debit-notes";
 import { todayInIndia } from "@/modules/vouchers";
 import { CompanyNav } from "../../../_components/company-nav";
+import { InvoiceNotesCard } from "../../_notes/invoice-notes-card";
 import { one } from "../format";
 import { InvoicePostButton } from "../invoice-detail-actions";
 import { InvoiceForm } from "../invoice-form";
@@ -155,8 +157,17 @@ export default async function InvoicePage({
         name: p.name,
         code: p.code,
         path: INVOICE_PARTY_LABELS[p.kind === "customer" ? "sales" : "purchase"],
+        gstState: p.gstState,
       }))
     : [];
+  // GST (Phase 4): the saved place of supply counts as "chosen" only when it differs from what the default would be now.
+  const defaultPlace = form
+    ? (form.parties.find((p) => p.id === invoice.party.id)?.gstState ?? form.gst.companyState)
+    : null;
+  const chosenPlace = invoice.gst && invoice.gst.place !== defaultPlace ? invoice.gst.place : "";
+
+  // Credit / debit notes (Phase 3d): the notes raised against a POSTED invoice or bill (a draft has none).
+  const notes = invoice.status === "posted" ? await listNotesOfInvoice(user, companyId, invoice.id) : null;
 
   const title = invoiceTitle(invoice.kind, invoice.number);
   const noun = INVOICE_DOCUMENT_TITLES[invoice.kind].toLowerCase();
@@ -232,10 +243,16 @@ export default async function InvoicePage({
             dueDate: invoice.dueDate ?? "",
             partyReference: invoice.partyReference ?? "",
             notes: invoice.notes ?? "",
+            placeOfSupply: chosenPlace,
             lines: invoice.lines.map((l, i) => lineFromSaved(`line-${i}`, l)),
           }}
           parties={parties}
           ledgers={form.ledgers}
+          items={form.items}
+          inventoryLedgerId={form.inventoryLedgerId}
+          stockLedgersChosen={form.stockLedgersChosen}
+          negativeStockAllowed={form.negativeStockAllowed}
+          gst={form.gst}
           years={form.years}
           roundOff={form.roundOff}
           roundOffGroups={(setting?.groups ?? []).map((g) => ({ id: g.id, label: g.path }))}
@@ -269,6 +286,16 @@ export default async function InvoicePage({
           </div>
         </div>
       )}
+
+      {notes ? (
+        <InvoiceNotesCard
+          notes={notes}
+          base={base}
+          invoiceId={invoice.id}
+          canCreate={canCreate}
+          invoiceReversed={invoice.reversedBy !== null}
+        />
+      ) : null}
 
       <div className="grid items-start gap-4 empty:hidden lg:grid-cols-2 lg:[&>*:only-child]:col-span-2 [&>*]:min-w-0">
         <RelatedInvoices invoice={invoice} base={base} />

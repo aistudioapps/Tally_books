@@ -1,9 +1,10 @@
 import "server-only";
 import { z } from "zod";
 import type { VerifiedUser } from "@/lib/auth/verified-user.server";
-import type { ActionResult } from "@/lib/kg-errors";
+import { refused, type ActionResult } from "@/lib/kg-errors";
 import type { Permission } from "@/lib/permissions";
 import { readInCompany, writeInCompany } from "@/lib/tenant.server";
+import { loadCompanyPolicies, type YearEndTreatment } from "@/modules/policies";
 import { suggestFinancialYear, type FinancialYearSuggestion } from "./suggest";
 
 export interface FinancialYear {
@@ -20,6 +21,11 @@ export interface FinancialYearsView {
   years: FinancialYear[];
   suggestion: FinancialYearSuggestion;
   permissions: readonly Permission[];
+  /**
+   * The company's year-end treatment (D-061). With `close_to_reserves` a year is locked ONLY by posting the closing
+   * journal (the year-end page); the plain lock button is not offered and the database refuses it.
+   */
+  yearEndTreatment: YearEndTreatment;
 }
 
 /** Financial years of a company (needs `fy.view`); `null` = not found / not allowed (SD-12). */
@@ -45,6 +51,7 @@ export async function getFinancialYearsView(
         FROM app.financial_years ORDER BY start_date DESC`;
     const [company] = await tx.$queryRaw<{ fy_start_month: number }[]>`
       SELECT fy_start_month::int AS fy_start_month FROM app.companies WHERE id = app.current_company_id()`;
+    const { yearEndTreatment } = await loadCompanyPolicies(tx);
     return {
       years: rows.map((r) => ({
         id: r.id,
@@ -57,6 +64,7 @@ export async function getFinancialYearsView(
       })),
       suggestion: suggestFinancialYear(company?.fy_start_month ?? 4, today),
       permissions: [...permissions].sort(),
+      yearEndTreatment,
     };
   });
 }
@@ -98,5 +106,33 @@ export async function setFinancialYearStatus(
     await tx.$executeRaw`
       SELECT app.set_financial_year_status(${input.data.yearId}::uuid, ${input.data.status}, ${input.data.reason})`;
     return undefined;
+  });
+}
+
+export const closeYearSchema = z.object({
+  yearId: z.string().uuid(),
+  reservesLedgerId: z.string().uuid(),
+  /** One key per page load: a double click or a retry returns the voucher the first call posted, never a second one. */
+  key: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/),
+});
+
+/**
+ * Year-end `close_to_reserves` (D-061): post the closing journal dated the last day of the year and lock the year, in ONE
+ * database transaction. Needs `fy.manage` here and `vouchers.post` inside the database function (which also re-checks the
+ * treatment, the checklist, the reserves ledger and that the year is still open). `yearId` and `reservesLedgerId` are
+ * TARGETS resolved inside the verified company, never proof of access. Returns the closing voucher's id.
+ */
+export async function closeYearToReserves(
+  user: VerifiedUser,
+  companyIdHint: string,
+  input: unknown,
+): Promise<ActionResult<string>> {
+  const parsed = closeYearSchema.safeParse(input);
+  if (!parsed.success) return refused("kg_invalid_argument");
+  const { yearId, reservesLedgerId, key } = parsed.data;
+  return writeInCompany(user, companyIdHint, "fy.manage", async ({ tx, companyId }) => {
+    const rows = await tx.$queryRaw<{ id: string }[]>`
+      SELECT app.close_year_to_reserves(${companyId}::uuid, ${yearId}::uuid, ${reservesLedgerId}::uuid, ${key})::text AS id`;
+    return rows[0]!.id;
   });
 }

@@ -2,7 +2,15 @@ import "server-only";
 import type { VerifiedUser } from "@/lib/auth/verified-user.server";
 import type { Permission } from "@/lib/permissions";
 import { readInCompany, type CompanyContext } from "@/lib/tenant.server";
+import { loadCompanyPolicies } from "@/modules/policies";
 import { buildBalanceSheet, type BalanceSheet } from "./balance-sheet";
+import {
+  buildClosing,
+  type ClosingNet,
+  type ClosingVoucherRef,
+  type ReservesCandidate,
+  type YearEndClosing,
+} from "./closing";
 import { isNominalNature } from "./nature";
 import { buildDayBook, type DayBook, type DayBookRow, type DayBookSummary } from "./day-book";
 import { buildStatement, type LedgerStatement, type StatementLedger, type StatementRow } from "./ledger-statement";
@@ -38,6 +46,13 @@ export {
   type StatementSection,
 } from "./profit-loss";
 export type { DayBook, DayBookLine, DayBookVoucher } from "./day-book";
+export {
+  MAX_CLOSING_LEDGERS,
+  type ClosingPreviewRow,
+  type ClosingVoucherRef,
+  type ReservesOption,
+  type YearEndClosing,
+} from "./closing";
 export {
   balanceParts,
   formatAmount,
@@ -179,7 +194,7 @@ export async function getDayBook(
          AND v.voucher_date BETWEEN ${period.from}::date AND ${period.to}::date`;
     const rows = await tx.$queryRaw<DayBookRow[]>`
       WITH picked AS (
-        SELECT v.id, v.voucher_date, v.voucher_type, v.number, v.narration
+        SELECT v.id, v.voucher_date, v.voucher_type, v.number, v.narration, v.is_year_end_closing
           FROM app.vouchers v
          WHERE v.company_id = app.current_company_id() AND v.status = 'posted'
            AND v.voucher_date BETWEEN ${period.from}::date AND ${period.to}::date
@@ -190,7 +205,7 @@ export async function getDayBook(
              p.number, p.narration AS "voucherNarration", l.line_no::int AS "lineNo",
              l.ledger_id::text AS "ledgerId", g.name AS "ledgerName",
              l.debit::numeric(18,2)::text AS debit, l.credit::numeric(18,2)::text AS credit,
-             l.narration AS "lineNarration"
+             l.narration AS "lineNarration", p.is_year_end_closing AS "isYearEndClosing"
         FROM picked p
         JOIN app.voucher_lines l ON l.company_id = app.current_company_id() AND l.voucher_id = p.id
         JOIN app.ledgers g ON g.company_id = l.company_id AND g.id = l.ledger_id
@@ -258,11 +273,14 @@ export async function getLedgerStatement(
         CROSS JOIN yr
        WHERE l.company_id = app.current_company_id() AND l.ledger_id = ${id}::uuid
          AND v.status = 'posted' AND v.voucher_date <= ${period.to}::date`;
+    // `opening AS MATERIALIZED`: computed ONCE whatever the planner estimates. Without it, a small company's busy ledger in tables
+    // that also hold bigger companies made the planner expect a handful of rows, inline the aggregate as the inner side of a
+    // nested loop and re-run it once per statement line (164 times, 40 s: docs/performance-baseline.md, finding F-3).
     const rows = await tx.$queryRaw<StatementRow[]>`
       WITH yr AS (
         SELECT max(fy.start_date) AS fy_start FROM app.financial_years fy
          WHERE fy.company_id = app.current_company_id() AND fy.start_date <= ${period.from}::date
-      ), opening AS (
+      ), opening AS MATERIALIZED (
         SELECT coalesce(sum(l.debit::numeric - l.credit::numeric), 0) AS net
           FROM app.voucher_lines l
           JOIN app.vouchers v ON v.company_id = l.company_id AND v.id = l.voucher_id
@@ -272,7 +290,8 @@ export async function getLedgerStatement(
            AND (NOT ${nominal}::boolean OR yr.fy_start IS NULL OR v.voucher_date >= yr.fy_start)
       ), lines AS (
         SELECT v.id AS voucher_id, v.voucher_date, v.voucher_type, v.number, v.narration AS voucher_narration,
-               l.line_no, l.narration AS line_narration, l.debit::numeric AS debit, l.credit::numeric AS credit
+               v.is_year_end_closing, l.line_no, l.narration AS line_narration,
+               l.debit::numeric AS debit, l.credit::numeric AS credit
           FROM app.voucher_lines l
           JOIN app.vouchers v ON v.company_id = l.company_id AND v.id = l.voucher_id
          WHERE l.company_id = app.current_company_id() AND l.ledger_id = ${id}::uuid
@@ -281,6 +300,7 @@ export async function getLedgerStatement(
       SELECT x.voucher_id::text AS "voucherId", x.voucher_date::text AS "voucherDate", x.voucher_type AS "voucherType",
              x.number, x.voucher_narration AS "voucherNarration", x.line_narration AS "lineNarration",
              x.debit::numeric(18,2)::text AS debit, x.credit::numeric(18,2)::text AS credit,
+             x.is_year_end_closing AS "isYearEndClosing",
              (o.net + sum(x.debit - x.credit) OVER (
                 ORDER BY x.voucher_date, x.voucher_type, length(x.number), x.number, x.voucher_id, x.line_no
                 ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW))::numeric(18,2)::text AS balance
@@ -331,6 +351,16 @@ async function trialBalanceSums(tx: Tx, period: Period): Promise<{ groups: TbGro
   return { groups, ledgers };
 }
 
+/**
+ * The Trial Balance of a period inside a company transaction the CALLER already opened and verified (the whole-company
+ * export reads every file from one transaction, so all of them show the same moment). The caller must have checked
+ * `vouchers.view` and `accounts.view`; the builder and the SQL are the ones `getTrialBalance` uses.
+ */
+export async function trialBalanceInTransaction(tx: Tx, period: Period): Promise<TrialBalance> {
+  const { groups, ledgers } = await trialBalanceSums(tx, period);
+  return buildTrialBalance(period, groups, ledgers);
+}
+
 /** `{ from, to }` for a period, or `{ asOn }` for everything up to and including a date (no opening column then). */
 export type TrialBalanceInput = { from: unknown; to: unknown } | { asOn: unknown };
 
@@ -359,8 +389,9 @@ export async function getTrialBalance(
 
 /**
  * Profit and Loss for a period: income and expense ledgers with POSTED lines dated inside the period, nested under the
- * group tree, with the net profit or loss. A management view by class, not a statutory format; no stock; no year-end
- * closing (Q-005). Same permissions as the Trial Balance; `null` = not found or not allowed (SD-12).
+ * group tree, with the net profit or loss. A management view by class, not a statutory format; no stock. A year-end
+ * closing journal (treatment `close_to_reserves`, D-061) and the reversal of one are NOT counted: they only move the
+ * year's result to the reserves ledger, so the profit shown for a year is the same in both treatments (R1). Same permissions as the Trial Balance; `null` = not found or not allowed (SD-12).
  */
 export async function getProfitAndLoss(
   user: VerifiedUser,
@@ -385,6 +416,7 @@ export async function getProfitAndLoss(
         JOIN app.ledgers lg ON lg.company_id = l.company_id AND lg.id = l.ledger_id
         JOIN app.account_groups g ON g.company_id = lg.company_id AND g.id = lg.group_id
        WHERE l.company_id = app.current_company_id() AND v.status = 'posted'
+         AND NOT v.is_year_end_closing
          AND v.voucher_date BETWEEN ${period.from}::date AND ${period.to}::date
          AND g.nature IN ('income', 'expense')
        GROUP BY lg.id, lg.name, lg.code, lg.group_id, lg.is_active`;
@@ -471,6 +503,8 @@ export async function getYearEndView(
        WHERE v.company_id = app.current_company_id() AND v.status = 'draft'
          AND v.voucher_date BETWEEN ${year.startDate}::date AND ${year.endDate}::date`;
     const { groups, ledgers } = await trialBalanceSums(tx, { from: year.startDate, to: year.endDate });
+    const { yearEndTreatment: treatment } = await loadCompanyPolicies(tx);
+    const closing = treatment === "close_to_reserves" ? await closingPreview(tx, year, groups) : null;
     return buildYearEnd({
       year,
       nextYear: next ?? null,
@@ -478,6 +512,45 @@ export async function getYearEndView(
       draftInvoices: counts?.draftInvoices ?? 0,
       groups,
       ledgers,
+      treatment,
+      closing,
     });
   });
+}
+
+/**
+ * `close_to_reserves` only (D-061): the net POSTED amount of every income and expense ledger inside the year (never a
+ * draft, a discarded voucher or a closing voucher: the same rule `app.close_year_to_reserves` applies), the ledgers that
+ * may receive the result, and the live closing voucher of a closed year.
+ */
+async function closingPreview(tx: Tx, year: YearEndYear, groups: TbGroup[]): Promise<YearEndClosing> {
+  const nets = await tx.$queryRaw<ClosingNet[]>`
+    SELECT lg.id::text AS "ledgerId", lg.name, lg.group_id::text AS "groupId",
+           (sum(l.debit::numeric) - sum(l.credit::numeric))::numeric(18,2)::text AS net
+      FROM app.voucher_lines l
+      JOIN app.vouchers v ON v.company_id = l.company_id AND v.id = l.voucher_id
+      JOIN app.ledgers lg ON lg.company_id = l.company_id AND lg.id = l.ledger_id
+      JOIN app.account_groups g ON g.company_id = lg.company_id AND g.id = lg.group_id
+     WHERE l.company_id = app.current_company_id() AND v.status = 'posted' AND NOT v.is_year_end_closing
+       AND v.voucher_date BETWEEN ${year.startDate}::date AND ${year.endDate}::date
+       AND g.nature IN ('income', 'expense')
+     GROUP BY lg.id, lg.name, lg.group_id
+    HAVING sum(l.debit::numeric) - sum(l.credit::numeric) <> 0
+     ORDER BY lower(lg.name), lg.id`;
+  const candidates = await tx.$queryRaw<ReservesCandidate[]>`
+    SELECT lg.id::text AS "ledgerId", lg.name, lg.group_id::text AS "groupId"
+      FROM app.ledgers lg
+      JOIN app.account_groups g ON g.company_id = lg.company_id AND g.id = lg.group_id
+     WHERE lg.company_id = app.current_company_id() AND lg.is_active AND g.nature = 'liability'
+     ORDER BY lower(lg.name), lg.id`;
+  const [voucher] = await tx.$queryRaw<ClosingVoucherRef[]>`
+    SELECT v.id::text AS id, v.number
+      FROM app.vouchers v
+     WHERE v.company_id = app.current_company_id() AND v.is_year_end_closing AND v.status = 'posted'
+       AND v.voucher_type = 'journal' AND v.voucher_date = ${year.endDate}::date
+       AND NOT EXISTS (SELECT 1 FROM app.voucher_reversals r
+                        WHERE r.company_id = v.company_id AND (r.original_id = v.id OR r.reversal_id = v.id))
+     ORDER BY v.posted_at DESC, v.id
+     LIMIT 1`;
+  return buildClosing({ groups, nets, candidates, closingVoucher: voucher ?? null });
 }

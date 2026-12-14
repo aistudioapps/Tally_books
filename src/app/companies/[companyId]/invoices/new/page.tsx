@@ -100,6 +100,7 @@ export default async function NewInvoicePage({
     name: p.name,
     code: p.code,
     path: INVOICE_PARTY_LABELS[p.kind === "customer" ? "sales" : "purchase"],
+    gstState: p.gstState,
   }));
   const kindLabel = INVOICE_KIND_LABELS[kindParam];
 
@@ -144,10 +145,16 @@ export default async function NewInvoicePage({
           dueDate: "",
           partyReference: "",
           notes: "",
+          placeOfSupply: "",
           lines: [],
         }}
         parties={parties}
         ledgers={data.ledgers}
+        items={data.items}
+        inventoryLedgerId={data.inventoryLedgerId}
+        stockLedgersChosen={data.stockLedgersChosen}
+        negativeStockAllowed={data.negativeStockAllowed}
+        gst={data.gst}
         years={data.years}
         roundOff={data.roundOff}
         roundOffGroups={(setting?.groups ?? []).map((g) => ({ id: g.id, label: g.path }))}

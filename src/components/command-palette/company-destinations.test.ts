@@ -18,8 +18,16 @@ describe("companyDestinations", () => {
       "Parties",
       "Vouchers",
       "Invoices",
+      "Credit notes",
+      "Debit notes",
+      "Quotations",
+      "Sales orders",
+      "Purchase orders",
+      "Items",
+      "Stock",
       "Reports",
       "Audit log",
+      "Export books",
       "Settings",
       "Day Book",
       "Ledger statement",
@@ -28,6 +36,7 @@ describe("companyDestinations", () => {
       "Balance Sheet",
       "Receivables ageing",
       "Payables ageing",
+      "GST working paper",
       "Opening balances",
       "New voucher: Payment",
       "New voucher: Receipt",
@@ -36,6 +45,13 @@ describe("companyDestinations", () => {
       "New sales invoice",
       "New purchase bill",
       "Invoice settings",
+      "New quotation",
+      "New sales order",
+      "New purchase order",
+      "Stock adjustments",
+      "New stock adjustment",
+      "Stock settings",
+      "GST settings",
     ]);
   });
 
@@ -53,6 +69,13 @@ describe("companyDestinations", () => {
       "Parties",
       "Vouchers",
       "Invoices",
+      "Credit notes",
+      "Debit notes",
+      "Quotations",
+      "Sales orders",
+      "Purchase orders",
+      "Items",
+      "Stock",
       "Reports",
       "Settings",
       "Day Book",
@@ -62,13 +85,22 @@ describe("companyDestinations", () => {
       "Balance Sheet",
       "Receivables ageing",
       "Payables ageing",
+      "GST working paper",
       "Opening balances",
       "Invoice settings",
+      "Stock adjustments",
+      "Stock settings",
+      "GST settings",
     ]);
     expect(labels).not.toContain("New sales invoice");
     expect(labels).not.toContain("New purchase bill");
+    expect(labels).not.toContain("New quotation");
+    expect(labels).not.toContain("New sales order");
+    expect(labels).not.toContain("New purchase order");
+    expect(labels).not.toContain("New stock adjustment");
     expect(labels).not.toContain("Roles");
     expect(labels).not.toContain("Audit log");
+    expect(labels).not.toContain("Export books");
   });
 
   it("offers voucher creation to holders of vouchers.create only", () => {
@@ -93,6 +125,12 @@ describe("companyDestinations", () => {
     expect(labelsFor(["vouchers.view"])).toEqual([
       "Vouchers",
       "Invoices",
+      "Credit notes",
+      "Debit notes",
+      "Quotations",
+      "Sales orders",
+      "Purchase orders",
+      "Stock",
       "Reports",
       "Day Book",
       "Ledger statement",
@@ -101,13 +139,58 @@ describe("companyDestinations", () => {
       "Balance Sheet",
       "Receivables ageing",
       "Payables ageing",
+      "GST working paper",
       "Opening balances",
       "Invoice settings",
+      "Stock adjustments",
+      "Stock settings",
+      "GST settings",
     ]);
   });
 
+  it("offers the quotation and order lists to vouchers.view and creating one to vouchers.create only", () => {
+    const creating = ["New quotation", "New sales order", "New purchase order"];
+    expect(labelsFor(SYSTEM_ROLES["Data Entry"])).toEqual(expect.arrayContaining(creating));
+    for (const label of creating) {
+      expect(labelsFor(SYSTEM_ROLES.Auditor)).not.toContain(label);
+      expect(labelsFor(["vouchers.view"])).not.toContain(label);
+    }
+    expect(labelsFor(["accounts.view"])).not.toContain("Quotations");
+    const byLabel = new Map(companyDestinations(COMPANY, PERMISSIONS).map((d) => [d.label, d.href]));
+    expect(byLabel.get("Quotations")).toBe(`/companies/${COMPANY}/quotations`);
+    expect(byLabel.get("Sales orders")).toBe(`/companies/${COMPANY}/sales-orders`);
+    expect(byLabel.get("Purchase orders")).toBe(`/companies/${COMPANY}/purchase-orders`);
+    expect(byLabel.get("New quotation")).toBe(`/companies/${COMPANY}/quotations/new`);
+    expect(byLabel.get("New sales order")).toBe(`/companies/${COMPANY}/sales-orders/new`);
+    expect(byLabel.get("New purchase order")).toBe(`/companies/${COMPANY}/purchase-orders/new`);
+  });
+
+  it("offers the credit and debit note lists to vouchers.view holders only; a note is raised from its invoice (D-068)", () => {
+    for (const label of ["Credit notes", "Debit notes"]) {
+      expect(labelsFor(["vouchers.view"])).toContain(label);
+      expect(labelsFor(["accounts.view"])).not.toContain(label);
+    }
+    const byLabel = new Map(companyDestinations(COMPANY, PERMISSIONS).map((d) => [d.label, d.href]));
+    expect(byLabel.get("Credit notes")).toBe(`/companies/${COMPANY}/credit-notes`);
+    expect(byLabel.get("Debit notes")).toBe(`/companies/${COMPANY}/debit-notes`);
+    expect(byLabel.has("New credit note")).toBe(false);
+    expect(byLabel.has("New debit note")).toBe(false);
+  });
+
+  it("offers items to accounts.view, stock to vouchers.view and a new stock adjustment to vouchers.create only", () => {
+    expect(labelsFor(["accounts.view"])).toEqual(["Accounts", "Parties", "Items"]);
+    expect(labelsFor(SYSTEM_ROLES["Data Entry"])).toContain("New stock adjustment");
+    expect(labelsFor(SYSTEM_ROLES.Auditor)).not.toContain("New stock adjustment");
+    const byLabel = new Map(companyDestinations(COMPANY, PERMISSIONS).map((d) => [d.label, d.href]));
+    expect(byLabel.get("Items")).toBe(`/companies/${COMPANY}/items`);
+    expect(byLabel.get("Stock")).toBe(`/companies/${COMPANY}/stock`);
+    expect(byLabel.get("Stock adjustments")).toBe(`/companies/${COMPANY}/stock/adjustments`);
+    expect(byLabel.get("New stock adjustment")).toBe(`/companies/${COMPANY}/stock/adjustments/new`);
+    expect(byLabel.get("Stock settings")).toBe(`/companies/${COMPANY}/stock/settings`);
+  });
+
   it("shows the audit log only to audit.view and Roles only to roles.view", () => {
-    expect(labelsFor(["audit.view"])).toEqual(["Audit log"]);
+    expect(labelsFor(["audit.view"])).toEqual(["Audit log", "Export books"]);
     expect(labelsFor(["roles.view"])).toEqual(["Roles"]);
     expect(labelsFor(["members.manage"])).toEqual([]);
   });
@@ -116,6 +199,7 @@ describe("companyDestinations", () => {
     const byLabel = new Map(companyDestinations(COMPANY, PERMISSIONS).map((d) => [d.label, d.href]));
     expect(byLabel.get("Dashboard")).toBe(`/companies/${COMPANY}`);
     expect(byLabel.get("Members")).toBe(`/companies/${COMPANY}/members`);
+    expect(byLabel.get("Export books")).toBe(`/companies/${COMPANY}/export`);
     expect(byLabel.get("Trial Balance")).toBe(`/companies/${COMPANY}/reports/trial-balance`);
     expect(byLabel.get("New voucher: Contra")).toBe(`/companies/${COMPANY}/vouchers/new?type=contra`);
     expect(byLabel.get("Invoices")).toBe(`/companies/${COMPANY}/invoices`);
@@ -124,6 +208,8 @@ describe("companyDestinations", () => {
     expect(byLabel.get("Invoice settings")).toBe(`/companies/${COMPANY}/invoices/settings`);
     expect(byLabel.get("Receivables ageing")).toBe(`/companies/${COMPANY}/reports/ageing?kind=receivables`);
     expect(byLabel.get("Payables ageing")).toBe(`/companies/${COMPANY}/reports/ageing?kind=payables`);
+    expect(byLabel.get("GST working paper")).toBe(`/companies/${COMPANY}/reports/gst`);
+    expect(byLabel.get("GST settings")).toBe(`/companies/${COMPANY}/settings/gst`);
   });
 
   it("gives every destination a unique id and a safe internal href", () => {

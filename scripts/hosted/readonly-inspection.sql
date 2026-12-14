@@ -50,7 +50,7 @@ SELECT schemaname, tablename, rowsecurity FROM pg_tables WHERE schemaname = 'pub
 
 -- 7. If Khata Grid is already installed there: the reviewed definer functions and policies (read-only counts and names)
 SELECT p.proname, pg_get_userbyid(p.proowner) AS owner, p.prosecdef AS security_definer
-  FROM pg_proc p WHERE p.pronamespace = 'app'::regnamespace ORDER BY 1;
+  FROM pg_proc p WHERE p.pronamespace = (SELECT oid FROM pg_namespace WHERE nspname = 'app') ORDER BY 1;
 SELECT count(*) AS policies_in_app FROM pg_policies WHERE schemaname = 'app';
 
 ROLLBACK;

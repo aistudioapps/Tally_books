@@ -1,8 +1,8 @@
 import "server-only";
 import { redirect } from "next/navigation";
-import { TenantAccessError } from "@/lib/auth/errors";
+import { PasswordChangeRequiredError, TenantAccessError } from "@/lib/auth/errors";
 import type { VerifiedUser } from "@/lib/auth/verified-user.server";
-import { withTenant, type Tx } from "@/lib/db";
+import { withTenant, type TenantTransactionOptions, type Tx } from "@/lib/db";
 import { refused, kgTokenOf, type ActionResult } from "./kg-errors";
 import { isPermission, type Permission } from "./permissions";
 
@@ -48,15 +48,22 @@ export async function readInCompany<T>(
   companyIdHint: string,
   needs: Permission | null,
   fn: (ctx: CompanyContext) => Promise<T>,
+  options: TenantTransactionOptions = {},
 ): Promise<T | null> {
   try {
-    return await withTenant(user, companyIdHint, async (tx, ctx) => {
-      const permissions = await loadPermissions(tx, user, ctx.companyId);
-      if (needs !== null && !permissions.has(needs)) return null;
-      return fn({ tx, user, companyId: ctx.companyId, permissions });
-    });
+    return await withTenant(
+      user,
+      companyIdHint,
+      async (tx, ctx) => {
+        const permissions = await loadPermissions(tx, user, ctx.companyId);
+        if (needs !== null && !permissions.has(needs)) return null;
+        return fn({ tx, user, companyId: ctx.companyId, permissions });
+      },
+      options,
+    );
   } catch (error) {
     if (error instanceof TenantAccessError) return null;
+    if (error instanceof PasswordChangeRequiredError) redirect("/account/password"); // flagged account (D-062)
     if (error instanceof MfaRequiredError) redirect(`/account/mfa?next=/companies/${error.companyId}`);
     throw error;
   }
@@ -81,6 +88,7 @@ export async function writeInCompany<T>(
     return { ok: true, value };
   } catch (error) {
     if (error instanceof TenantAccessError) return refused("kg_not_found");
+    if (error instanceof PasswordChangeRequiredError) redirect("/account/password"); // flagged account (D-062)
     if (error instanceof MfaRequiredError) return refused("kg_mfa_required");
     if (error instanceof RefusedError) return refused(error.token);
     const token = kgTokenOf(error);

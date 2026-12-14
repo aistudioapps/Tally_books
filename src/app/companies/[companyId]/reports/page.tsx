@@ -50,6 +50,13 @@ const REPORTS: readonly { path: string; title: string; description: string; icon
     description: "Open customer invoices and supplier bills, grouped by how long they have been outstanding.",
     icon: "calendar",
   },
+  {
+    path: "/gst",
+    title: "GST working paper",
+    description:
+      "Output and input tax by rate for a period, from posted invoices and bills. A working paper, not a return.",
+    icon: "file-text",
+  },
 ];
 
 /** `companyId` is a SELECTION HINT (TIR-002); membership, `vouchers.view` and `accounts.view` are verified in the database. */

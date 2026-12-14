@@ -9,9 +9,10 @@ describe("visibleNav", () => {
   it("offers everything to a holder of every permission, grouped in display order", () => {
     expect(visibleNav(PERMISSIONS).map((g) => [g.label, g.items.map((i) => i.label)])).toEqual([
       [null, ["Dashboard"]],
-      ["Daily work", ["Vouchers", "Invoices", "Parties"]],
+      ["Daily work", ["Vouchers", "Invoices", "Credit notes", "Debit notes", "Parties", "Items", "Stock"]],
+      ["Quotes and orders", ["Quotations", "Sales orders", "Purchase orders"]],
       ["Books", ["Accounts", "Reports"]],
-      ["Company", ["Financial years", "Members", "Roles", "Audit log", "Settings"]],
+      ["Company", ["Financial years", "Members", "Roles", "Audit log", "Export books", "Settings"]],
     ]);
   });
 
@@ -26,7 +27,14 @@ describe("visibleNav", () => {
       "Dashboard",
       "Vouchers",
       "Invoices",
+      "Credit notes",
+      "Debit notes",
       "Parties",
+      "Items",
+      "Stock",
+      "Quotations",
+      "Sales orders",
+      "Purchase orders",
       "Accounts",
       "Reports",
       "Financial years",
@@ -35,6 +43,15 @@ describe("visibleNav", () => {
     ]);
     expect(viewer).not.toContain("Roles");
     expect(viewer).not.toContain("Audit log");
+    expect(viewer).not.toContain("Export books");
+  });
+
+  it("offers the books export to audit.view holders only (Owner, Admin and Auditor)", () => {
+    expect(labels(["audit.view"])).toEqual(["Audit log", "Export books"]);
+    for (const role of ["Owner", "Admin", "Auditor"] as const)
+      expect(labels(SYSTEM_ROLES[role])).toContain("Export books");
+    for (const role of ["Viewer", "Data Entry"] as const)
+      expect(labels(SYSTEM_ROLES[role])).not.toContain("Export books");
   });
 
   it("shows Settings to company.update or company.view, and nothing else of the company group to them", () => {
@@ -43,7 +60,31 @@ describe("visibleNav", () => {
   });
 
   it("accepts the permissions as any iterable (a Set from the server)", () => {
-    expect(labels(new Set(["vouchers.view"]))).toEqual(["Vouchers", "Invoices", "Reports"]);
+    expect(labels(new Set(["vouchers.view"]))).toEqual([
+      "Vouchers",
+      "Invoices",
+      "Credit notes",
+      "Debit notes",
+      "Stock",
+      "Quotations",
+      "Sales orders",
+      "Purchase orders",
+      "Reports",
+    ]);
+  });
+
+  it("offers the credit and debit note lists to vouchers.view holders: no new permission exists for them (D-068)", () => {
+    for (const label of ["Credit notes", "Debit notes"]) {
+      expect(labels(["vouchers.view"])).toContain(label);
+      expect(labels(["accounts.view"])).not.toContain(label);
+    }
+  });
+
+  it("offers the quotation and order screens to vouchers.view holders: no new permission exists for them", () => {
+    for (const label of ["Quotations", "Sales orders", "Purchase orders"]) {
+      expect(labels(["vouchers.view"])).toContain(label);
+      expect(labels(["accounts.view"])).not.toContain(label);
+    }
   });
 });
 
@@ -60,7 +101,16 @@ describe("isNavItemActive", () => {
     expect(isNavItemActive(`${base}/vouchers/new`, base, "/vouchers")).toBe(true);
     expect(isNavItemActive(`${base}/invoices/new`, base, "/invoices")).toBe(true);
     expect(isNavItemActive(`${base}/invoices/settings`, base, "/invoices")).toBe(true);
+    expect(isNavItemActive(`${base}/credit-notes/xyz/print`, base, "/credit-notes")).toBe(true);
+    expect(isNavItemActive(`${base}/debit-notes/xyz`, base, "/debit-notes")).toBe(true);
+    expect(isNavItemActive(`${base}/debit-notes`, base, "/credit-notes")).toBe(false);
+    expect(isNavItemActive(`${base}/quotations/new`, base, "/quotations")).toBe(true);
+    expect(isNavItemActive(`${base}/sales-orders/xyz/print`, base, "/sales-orders")).toBe(true);
+    expect(isNavItemActive(`${base}/purchase-orders/xyz`, base, "/purchase-orders")).toBe(true);
+    expect(isNavItemActive(`${base}/sales-orders`, base, "/quotations")).toBe(false);
     expect(isNavItemActive(`${base}/parties/xyz`, base, "/parties")).toBe(true);
+    expect(isNavItemActive(`${base}/items/xyz`, base, "/items")).toBe(true);
+    expect(isNavItemActive(`${base}/stock/adjustments/new`, base, "/stock")).toBe(true);
     expect(isNavItemActive(`${base}/reports-archive`, base, "/reports")).toBe(false);
     expect(isNavItemActive(`${base}/settings`, base, "/members")).toBe(false);
   });

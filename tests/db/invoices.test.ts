@@ -1042,7 +1042,8 @@ describe("AC-8: immutability: even a superuser with triggers on cannot change a 
       );
       expect(await s.kg("DELETE FROM app.invoice_settings WHERE company_id = $1", [b.company])).toBe("kg_no_delete");
       expect(await s.kg("TRUNCATE app.invoices CASCADE")).toBe("kg_no_delete");
-      expect(await s.kg("TRUNCATE app.invoice_lines")).toBe("kg_no_delete");
+      // a plain TRUNCATE of invoice_lines is refused by Postgres itself since the credit/debit-note lines reference it (D-068)
+      expect(await s.kg("TRUNCATE app.invoice_lines CASCADE")).toBe("kg_no_delete");
       expect(await s.kg("TRUNCATE app.invoice_settings")).toBe("kg_no_delete");
       // a header cannot be created for a voucher of another type, nor for a posted one
       const journal = (

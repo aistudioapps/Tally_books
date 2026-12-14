@@ -129,6 +129,12 @@ describe("2. WHAT IS STILL IMPOSSIBLE with arbitrary SQL as app_runtime (the rea
         "INSERT INTO app.audit_log (source, action, entity_type) VALUES ('app','fake.event','x')",
         "UPDATE app.users SET is_active = false",
         "UPDATE app.users SET email = 'forged@example.test'",
+        // Phase 3d (D-068): the credit/debit note tables are written only by the reviewed functions
+        "UPDATE app.credit_debit_notes SET reason = 'forged reason'",
+        "DELETE FROM app.credit_debit_notes",
+        "INSERT INTO app.credit_debit_note_lines (voucher_id, line_no, company_id, original_voucher_id, original_line_no, mode, description, amount, ledger_id) VALUES (gen_random_uuid(), 1, gen_random_uuid(), gen_random_uuid(), 1, 'amount', 'x', 1, gen_random_uuid())",
+        "DELETE FROM app.credit_debit_note_tax_lines",
+        "TRUNCATE app.credit_debit_notes CASCADE",
       ];
       for (const sql of attempts) expect(await s.kg(sql), sql).toBe("42501");
     });
@@ -161,6 +167,7 @@ describe("2. WHAT IS STILL IMPOSSIBLE with arbitrary SQL as app_runtime (the rea
         "SELECT app.caller_covers(ARRAY['company.view'])",
         "SELECT app.is_owner_role(gen_random_uuid())",
         "SELECT app.audit_capture()",
+        "SELECT app.credit_debit_note_check(gen_random_uuid(), gen_random_uuid(), true)", // the internal cap check of a note (D-068)
         "SET session_replication_role = replica", // would disable every trigger: superuser-only
         "ALTER ROLE app_runtime BYPASSRLS",
         "ALTER TABLE app.audit_log DISABLE TRIGGER audit_log_no_update_delete",
@@ -191,7 +198,7 @@ describe("2. WHAT IS STILL IMPOSSIBLE with arbitrary SQL as app_runtime (the rea
       const [r] = await s.q<{ bypass: boolean; policies: number }>(
         "SELECT (SELECT rolbypassrls FROM pg_roles WHERE rolname = 'app_runtime') AS bypass, (SELECT count(*)::int FROM pg_policies WHERE schemaname = 'app') AS policies",
       );
-      expect(r).toEqual({ bypass: false, policies: 69 });
+      expect(r).toEqual({ bypass: false, policies: 145 }); // 69 + the four company_policies policies (D-061) + 25 for items and stock (D-064) + 20 for GST (D-065) + 15 for quotations and orders (Phase 3c) + 12 for credit/debit notes (Phase 3d, D-068)
       // (SET ROLE is covered on a REAL app_runtime connection below: from a superuser session it would be allowed)
     });
   });

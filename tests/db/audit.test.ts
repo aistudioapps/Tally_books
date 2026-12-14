@@ -90,6 +90,10 @@ describe("row-change capture (AC-6)", () => {
           WHERE n.nspname = 'app' AND c.relkind = 'r' AND c.relname <> 'audit_log'
             -- the voucher counter is a derived value: every number it hands out is recorded in the audited voucher UPDATE
             AND c.relname <> 'voucher_sequences'
+            -- the derived stock tables (D-064) are rebuilt from the audited, immutable stock_movements
+            AND c.relname NOT IN ('stock_layers', 'stock_positions', 'stock_sequences')
+            -- the quotation/order number counter (Phase 3c): every number it hands out is recorded in the audited business_documents UPDATE
+            AND c.relname <> 'business_document_sequences'
             AND NOT EXISTS (SELECT 1 FROM pg_trigger t WHERE t.tgrelid = c.oid AND t.tgname = 'audit_capture' AND NOT t.tgisinternal)
           ORDER BY 1`,
       );

@@ -2,7 +2,7 @@ import "server-only";
 import type { z } from "zod";
 import type { VerifiedUser } from "@/lib/auth/verified-user.server";
 import { refused, type ActionResult } from "@/lib/kg-errors";
-import { Money } from "@/lib/money";
+import { Money, type TaxRounding } from "@/lib/money";
 import type { Permission } from "@/lib/permissions";
 import { readInCompany, writeInCompany, type CompanyContext } from "@/lib/tenant.server";
 import { isPartyKind, type PartyKind } from "@/modules/parties";
@@ -68,8 +68,12 @@ import {
  *   isInvoiceKind, isInvoiceNotice, invoiceNumberLabel, invoiceTitle, parseInvoiceListQuery, and the limits (MAX_INVOICE_LINES ...).
  *
  * The rules (exact `quantity x rate`, CA-12 rounding of the TOTAL only, the generated postings, immutability once posted,
- * gapless never-reassigned numbers) live in the database; this module only calls the reviewed functions. No GST, discount,
- * tax or stock exists: none is specified.
+ * gapless never-reassigned numbers) live in the database; this module only calls the reviewed functions. GST (Phase 4,
+ * D-065; docs/features/4-gst.md; NOT CA-verified): a line may carry a tax rate and an HSN/SAC and the invoice a place of
+ * supply; when the company is Regular with a GSTIN the database works the CGST/SGST or IGST out under the company's
+ * `tax_rounding` option and posts it (`InvoiceDetail.gst`); a company that is not, or an invoice whose lines carry no rate,
+ * is exactly the untaxed document it always was. No discount, TDS/TCS, cess or credit note exists: none is specified.
+ * Stock (Phase 3b, D-064) is the `@/modules/stock` module; an invoice line may carry an item.
  */
 
 export {
@@ -151,6 +155,11 @@ interface OpenInvoiceRow {
 /**
  * The posted invoices of one kind that are NOT reversed as at `asOf` (a reversal counts only once its own date has come),
  * oldest first. `asOf` null = no date limit. `partyIds` null = every party.
+ *
+ * `total` is the invoice's total LESS the total of every live credit note (sales) or debit note (purchase) raised against it
+ * (Phase 3d, D-068, option B): a note that is posted, dated on or before `asOf` and not reversed as at `asOf` (a note's reversal
+ * counts only once its own date has come). The party ledger already carries the note, so the open amounts keep adding up to what
+ * the party owes. An invoice the notes bring to nothing is not open any more. With no notes the rows are exactly what they were.
  */
 async function loadOpenInvoices(
   tx: Tx,
@@ -162,19 +171,49 @@ async function loadOpenInvoices(
   const ids = partyIds === null ? [] : [...partyIds];
   if (!everyone && ids.length === 0) return [];
   return tx.$queryRaw<OpenInvoiceRow[]>`
-    SELECT i.party_ledger_id::text AS party_id, v.id::text AS id, v.number, v.voucher_date::text AS date,
-           i.due_date::text AS due_date, i.total::numeric(18,2)::text AS total
-      FROM app.invoices i
-      JOIN app.vouchers v ON v.company_id = i.company_id AND v.id = i.voucher_id
-     WHERE i.company_id = app.current_company_id() AND i.kind = ${kind}::text AND v.status = 'posted'
-       AND (${everyone}::boolean OR i.party_ledger_id = ANY(${ids}::uuid[]))
-       AND (${asOf}::date IS NULL OR v.voucher_date <= ${asOf}::date)
-       AND NOT EXISTS (
-             SELECT 1 FROM app.voucher_reversals r
-               JOIN app.vouchers rv ON rv.company_id = r.company_id AND rv.id = r.reversal_id
-              WHERE r.company_id = v.company_id AND r.original_id = v.id
-                AND (${asOf}::date IS NULL OR rv.voucher_date <= ${asOf}::date))
-     ORDER BY v.voucher_date, v.posted_at, v.id`;
+    SELECT o.party_id, o.id, o.number, o.date, o.due_date, o.total::numeric(18,2)::text AS total
+      FROM (
+        SELECT i.party_ledger_id::text AS party_id, v.id::text AS id, v.number, v.voucher_date::text AS date,
+               i.due_date::text AS due_date, v.voucher_date AS sort_date, v.posted_at AS sort_posted_at, v.id AS sort_id,
+               greatest(i.total - coalesce((
+                 SELECT sum(n.total)
+                   FROM app.credit_debit_notes n
+                   JOIN app.vouchers nv ON nv.company_id = n.company_id AND nv.id = n.voucher_id
+                  WHERE n.company_id = i.company_id AND n.original_voucher_id = v.id AND nv.status = 'posted'
+                    AND (${asOf}::date IS NULL OR nv.voucher_date <= ${asOf}::date)
+                    AND NOT EXISTS (
+                          SELECT 1 FROM app.voucher_reversals nr
+                            JOIN app.vouchers nrv ON nrv.company_id = nr.company_id AND nrv.id = nr.reversal_id
+                           WHERE nr.company_id = nv.company_id AND nr.original_id = nv.id
+                             AND (${asOf}::date IS NULL OR nrv.voucher_date <= ${asOf}::date))), 0), 0) AS total
+          FROM app.invoices i
+          JOIN app.vouchers v ON v.company_id = i.company_id AND v.id = i.voucher_id
+         WHERE i.company_id = app.current_company_id() AND i.kind = ${kind}::text AND v.status = 'posted'
+           AND (${everyone}::boolean OR i.party_ledger_id = ANY(${ids}::uuid[]))
+           AND (${asOf}::date IS NULL OR v.voucher_date <= ${asOf}::date)
+           AND NOT EXISTS (
+                 SELECT 1 FROM app.voucher_reversals r
+                   JOIN app.vouchers rv ON rv.company_id = r.company_id AND rv.id = r.reversal_id
+                  WHERE r.company_id = v.company_id AND r.original_id = v.id
+                    AND (${asOf}::date IS NULL OR rv.voucher_date <= ${asOf}::date))
+      ) o
+     WHERE o.total > 0
+     ORDER BY o.sort_date, o.sort_posted_at, o.sort_id`;
+}
+
+/**
+ * The open invoices grouped by party, built ONCE (each party's list keeps the oldest-first order of `open`). Picking a party's
+ * invoices with `open.filter(...)` inside a loop over the parties was O(parties x invoices): 2,000 parties against 11,759
+ * invoices at 200,000 posted lines (docs/performance-baseline.md, finding F-6).
+ */
+function groupByParty(open: readonly OpenInvoiceRow[]): Map<string, OpenInvoiceRow[]> {
+  const byParty = new Map<string, OpenInvoiceRow[]>();
+  for (const row of open) {
+    const list = byParty.get(row.party_id);
+    if (list) list.push(row);
+    else byParty.set(row.party_id, [row]);
+  }
+  return byParty;
 }
 
 /** Net debit minus credit of POSTED lines on each of these ledgers as at `asOf` (null = no limit): the Parties / Trial Balance logic. */
@@ -217,12 +256,17 @@ async function paymentStatuses(
   const open = await loadOpenInvoices(tx, kind, null, unique);
   const net = await loadNetBalances(tx, null, unique);
   const today = todayInIndia();
+  const openByParty = groupByParty(open);
   for (const partyId of unique) {
     const allocation = allocateOldestFirst({
       balance: naturalBalance(kind, net.get(partyId)).toString(),
-      invoices: open
-        .filter((o) => o.party_id === partyId)
-        .map((o) => ({ id: o.id, number: o.number, date: o.date, dueDate: o.due_date, total: o.total })),
+      invoices: (openByParty.get(partyId) ?? []).map((o) => ({
+        id: o.id,
+        number: o.number,
+        date: o.date,
+        dueDate: o.due_date,
+        total: o.total,
+      })),
       asOf: today,
     });
     for (const i of allocation.invoices)
@@ -445,6 +489,56 @@ export interface InvoiceLineView {
   /** The ledger's name; a person who may not see the chart gets a neutral word instead. */
   ledgerName: string;
   ledgerActive: boolean;
+  /** The item sold or bought on this line (Phase 3b, D-064); `null` for a plain line. A person who may not see items gets a neutral name. */
+  itemId: string | null;
+  itemName: string | null;
+  itemUnit: string | null;
+  /** GST (Phase 4): the rate picked for the line and the percentage AS SAVED ("18.000"); `null` = an untaxed line. */
+  taxRateId: string | null;
+  taxRatePercent: string | null;
+  /** The rate's current name (for an editor whose rate has since been deactivated); a person without access gets a neutral word. */
+  taxRateName: string | null;
+  /** The HSN/SAC saved with the line (4, 6 or 8 digits); `null` = none. */
+  hsnSac: string | null;
+  /**
+   * The line's own tax split as saved: filled only for an invoice saved under `per_tax_line` (where each line carries its own
+   * rounded tax); `null` under `invoice_total_only` (the tax is worked out once per rate, not per line) and for an untaxed line.
+   */
+  cgst: string | null;
+  sgst: string | null;
+  igst: string | null;
+}
+
+/** One rate of the tax summary of an invoice (the saved `invoice_tax_lines` row). Decimal STRINGS. */
+export interface InvoiceTaxRow {
+  /** "18.000". */
+  ratePercent: string;
+  /** The taxable value at this rate. */
+  taxable: string;
+  cgst: string;
+  sgst: string;
+  igst: string;
+}
+
+/**
+ * The GST of a taxed invoice, as saved (Phase 4; NOT CA-verified). `null` on `InvoiceDetail` = an untaxed document. The
+ * supplier and recipient details are the SNAPSHOT taken at save: changing the registration or the party later never alters
+ * a saved invoice.
+ */
+export interface InvoiceGst {
+  /** The company's `tax_rounding` option when the invoice was saved. */
+  taxRounding: TaxRounding;
+  /** The place of supply (a two-digit state code). */
+  place: string;
+  companyGstin: string;
+  companyState: string;
+  partyGstin: string | null;
+  partyState: string | null;
+  /** The place of supply is another state than the company's: IGST instead of CGST + SGST. */
+  interstate: boolean;
+  /** The tax in total (the sum of every row), before the whole-rupee total. */
+  taxTotal: string;
+  rows: InvoiceTaxRow[];
 }
 
 export interface InvoicePosting {
@@ -453,6 +547,11 @@ export interface InvoicePosting {
   ledgerName: string;
   debit: string;
   credit: string;
+  /**
+   * `stock_cost` = a SYSTEM line written at posting (cost of goods sold against Inventory): part of the books, never of the
+   * invoice. `tax` = a GST line (output or input CGST, SGST or IGST) written at saving: part of the invoice's total.
+   */
+  kind: "normal" | "stock_cost" | "tax";
 }
 
 export interface InvoiceDetail {
@@ -467,12 +566,16 @@ export interface InvoiceDetail {
   notes: string | null;
   party: { id: string; name: string; kind: PartyKind | null; active: boolean };
   lines: InvoiceLineView[];
-  /** The exact sum of the line amounts, the round-off (total minus subtotal, -0.49..+0.50) and the whole-rupee total (CA-12). */
+  /** The exact sum of the line amounts, the round-off (total minus subtotal plus tax, -0.49..+0.50) and the whole-rupee total (CA-12). */
   subtotal: string;
+  /** The GST in total ("0.00" for an untaxed document). */
+  taxTotal: string;
   roundOff: string;
   total: string;
   /** "Rupees One Lakh Twenty Three Thousand Four Hundred Fifty Six Only" (Indian numbering). */
   totalInWords: string;
+  /** The GST block; `null` for an untaxed document (the printed page is then a plain "Invoice" / "Bill", exactly as before). */
+  gst: InvoiceGst | null;
   /** The postings the database generated (debit and credit per ledger). */
   postings: InvoicePosting[];
   /** When it was posted, "YYYY-MM-DD HH:MM" in India time; `null` for a draft or a discarded invoice. */
@@ -489,9 +592,54 @@ export interface InvoiceDetail {
 
 export interface InvoiceView {
   invoice: InvoiceDetail;
-  /** For the printed page. No tax identifier or address: not specified (CA-08). */
+  /** For the printed page. A GSTIN and state appear only on a taxed invoice (`invoice.gst`); no address: not specified (CA-08). */
   companyName: string;
   permissions: readonly Permission[];
+}
+
+const isTaxRounding = (value: string | null): value is TaxRounding =>
+  value === "invoice_total_only" || value === "per_tax_line";
+
+/** The saved GST of an invoice (`null` for an untaxed one): what the snapshot columns and the tax summary rows hold. */
+function gstOf(
+  row: {
+    gst_taxed: boolean;
+    tax_total: string;
+    place_of_supply: string | null;
+    company_gstin: string | null;
+    company_state: string | null;
+    party_gstin: string | null;
+    party_state: string | null;
+    tax_rounding: string | null;
+  },
+  taxRows: readonly { rate_percent: string; taxable: string; cgst: string; sgst: string; igst: string }[],
+): InvoiceGst | null {
+  if (
+    !row.gst_taxed ||
+    row.place_of_supply === null ||
+    row.company_gstin === null ||
+    row.company_state === null ||
+    !isTaxRounding(row.tax_rounding)
+  ) {
+    return null;
+  }
+  return {
+    taxRounding: row.tax_rounding,
+    place: row.place_of_supply,
+    companyGstin: row.company_gstin,
+    companyState: row.company_state,
+    partyGstin: row.party_gstin,
+    partyState: row.party_state,
+    interstate: row.place_of_supply !== row.company_state,
+    taxTotal: row.tax_total,
+    rows: taxRows.map((t) => ({
+      ratePercent: t.rate_percent,
+      taxable: t.taxable,
+      cgst: t.cgst,
+      sgst: t.sgst,
+      igst: t.igst,
+    })),
+  };
 }
 
 /**
@@ -516,8 +664,16 @@ export async function getInvoice(
         party_reference: string | null;
         notes: string | null;
         subtotal: string;
+        tax_total: string;
         round_off: string;
         total: string;
+        gst_taxed: boolean;
+        place_of_supply: string | null;
+        company_gstin: string | null;
+        company_state: string | null;
+        party_gstin: string | null;
+        party_state: string | null;
+        tax_rounding: string | null;
         party_id: string;
         party_name: string | null;
         party_kind: string | null;
@@ -536,7 +692,9 @@ export async function getInvoice(
     >`
       SELECT v.id::text AS id, i.kind, v.status, v.number, v.voucher_date::text AS date, i.due_date::text AS due_date,
              i.party_reference, i.notes, i.subtotal::numeric(18,2)::text AS subtotal, i.round_off::numeric(18,2)::text AS round_off,
-             i.total::numeric(18,2)::text AS total, i.party_ledger_id::text AS party_id, p.name AS party_name,
+             i.total::numeric(18,2)::text AS total, i.tax_total::numeric(18,2)::text AS tax_total, i.gst_taxed,
+             i.place_of_supply, i.company_gstin, i.company_state, i.party_gstin, i.party_state, i.tax_rounding,
+             i.party_ledger_id::text AS party_id, p.name AS party_name,
              p.party_kind, p.is_active AS party_active,
              to_char(v.posted_at AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD HH24:MI') AS posted_at,
              rev.reversal_id::text AS reversed_by_id, rvv.number AS reversed_by_number, rev.reason AS reversed_by_reason,
@@ -563,20 +721,50 @@ export async function getInvoice(
         ledger_id: string;
         ledger_name: string | null;
         ledger_active: boolean | null;
+        item_id: string | null;
+        item_name: string | null;
+        item_unit: string | null;
+        tax_rate_id: string | null;
+        tax_rate_percent: string | null;
+        tax_rate_name: string | null;
+        hsn_sac: string | null;
+        cgst: string | null;
+        sgst: string | null;
+        igst: string | null;
       }[]
     >`
       SELECT l.line_no::int AS line_no, l.description, l.quantity::numeric(15,3)::text AS quantity,
              l.rate::numeric(18,2)::text AS rate, l.amount::numeric(18,2)::text AS amount,
-             l.ledger_id::text AS ledger_id, g.name AS ledger_name, g.is_active AS ledger_active
+             l.ledger_id::text AS ledger_id, g.name AS ledger_name, g.is_active AS ledger_active,
+             l.item_id::text AS item_id, it.name AS item_name, it.unit AS item_unit,
+             l.tax_rate_id::text AS tax_rate_id, l.tax_rate_percent::numeric(6,3)::text AS tax_rate_percent, tr.name AS tax_rate_name, l.hsn_sac,
+             l.cgst::numeric(18,2)::text AS cgst, l.sgst::numeric(18,2)::text AS sgst, l.igst::numeric(18,2)::text AS igst
         FROM app.invoice_lines l
         LEFT JOIN app.ledgers g ON g.company_id = l.company_id AND g.id = l.ledger_id
+        LEFT JOIN app.items it ON it.company_id = l.company_id AND it.id = l.item_id
+        LEFT JOIN app.tax_rates tr ON tr.company_id = l.company_id AND tr.id = l.tax_rate_id
        WHERE l.voucher_id = ${voucherId}::uuid AND l.company_id = app.current_company_id()
        ORDER BY l.line_no`;
+    const taxRows = row.gst_taxed
+      ? await tx.$queryRaw<{ rate_percent: string; taxable: string; cgst: string; sgst: string; igst: string }[]>`
+          SELECT t.rate_percent::numeric(6,3)::text AS rate_percent, t.taxable::numeric(18,2)::text AS taxable,
+                 t.cgst::numeric(18,2)::text AS cgst, t.sgst::numeric(18,2)::text AS sgst, t.igst::numeric(18,2)::text AS igst
+            FROM app.invoice_tax_lines t
+           WHERE t.voucher_id = ${voucherId}::uuid AND t.company_id = app.current_company_id()
+           ORDER BY t.rate_percent`
+      : [];
     const postingRows = await tx.$queryRaw<
-      { line_no: number; ledger_id: string; ledger_name: string | null; debit: string; credit: string }[]
+      {
+        line_no: number;
+        ledger_id: string;
+        ledger_name: string | null;
+        debit: string;
+        credit: string;
+        line_kind: string;
+      }[]
     >`
       SELECT l.line_no::int AS line_no, l.ledger_id::text AS ledger_id, g.name AS ledger_name,
-             l.debit::numeric(18,2)::text AS debit, l.credit::numeric(18,2)::text AS credit
+             l.debit::numeric(18,2)::text AS debit, l.credit::numeric(18,2)::text AS credit, l.line_kind
         FROM app.voucher_lines l
         LEFT JOIN app.ledgers g ON g.company_id = l.company_id AND g.id = l.ledger_id
        WHERE l.voucher_id = ${voucherId}::uuid AND l.company_id = app.current_company_id()
@@ -613,17 +801,30 @@ export async function getInvoice(
           ledgerId: l.ledger_id,
           ledgerName: l.ledger_name ?? "Ledger",
           ledgerActive: l.ledger_active ?? true,
+          itemId: l.item_id,
+          itemName: l.item_id ? (l.item_name ?? "Item") : null,
+          itemUnit: l.item_id ? (l.item_unit ?? "") : null,
+          taxRateId: l.tax_rate_id,
+          taxRatePercent: l.tax_rate_percent,
+          taxRateName: l.tax_rate_id ? (l.tax_rate_name ?? "Tax rate") : null,
+          hsnSac: l.hsn_sac,
+          cgst: l.cgst,
+          sgst: l.sgst,
+          igst: l.igst,
         })),
         subtotal: row.subtotal,
+        taxTotal: row.tax_total,
         roundOff: row.round_off,
         total: row.total,
         totalInWords: amountInWords(row.total),
+        gst: gstOf(row, taxRows),
         postings: postingRows.map((p) => ({
           lineNo: p.line_no,
           ledgerId: p.ledger_id,
           ledgerName: p.ledger_name ?? "Ledger",
           debit: p.debit,
           credit: p.credit,
+          kind: p.line_kind === "stock_cost" ? "stock_cost" : p.line_kind === "tax" ? "tax" : "normal",
         })),
         postedAt: row.posted_at,
         reversedBy: reversedBy ? { ...reversedBy, reason: row.reversed_by_reason ?? "" } : null,
@@ -649,6 +850,9 @@ export interface InvoicePartyOption {
   name: string;
   code: string | null;
   kind: PartyKind;
+  /** GST (Phase 4): the party's state code and GSTIN, when set (a hint for the place of supply; the database decides). */
+  gstState: string | null;
+  gstin: string | null;
   /** The party kind matches the document (customer for sales, supplier for purchases): a screen lists these first. */
   matchesKind: boolean;
 }
@@ -659,12 +863,61 @@ export interface RoundOffLedger {
   active: boolean;
 }
 
+/** An active item for the line picker (Phase 3b, D-064). Amounts and quantities are decimal STRINGS. */
+export interface InvoiceItemOption {
+  id: string;
+  name: string;
+  code: string | null;
+  unit: string;
+  /** The item's default rates (suggestions for a new line); `null` = none set. */
+  saleRate: string | null;
+  purchaseRate: string | null;
+  /** The quantity on hand now ("12.500", may be negative with negative stock allowed): a hint on sales lines, never the check. */
+  onHand: string;
+  /** GST (Phase 4): the item's HSN/SAC and default tax rate (a suggestion for a new line; the database never applies it by itself). */
+  hsnSac: string | null;
+  defaultTaxRateId: string | null;
+}
+
+/** An active tax rate for the line's rate picker (Phase 4). */
+export interface InvoiceTaxRateOption {
+  id: string;
+  name: string;
+  /** "18.000". */
+  ratePercent: string;
+}
+
+/**
+ * What the form needs to offer GST (Phase 4; NOT CA-verified). `enabled` = the company is Regular with a GSTIN: only then can a
+ * line carry a rate. `ledgersChosen` = its six GST ledgers are chosen (a taxed save is refused until then).
+ */
+export interface InvoiceGstHints {
+  enabled: boolean;
+  companyState: string | null;
+  ledgersChosen: boolean;
+  /** The company's `tax_rounding` option (the live tax summary on the form follows it; the database applies the same rule). */
+  taxRounding: TaxRounding;
+  rates: InvoiceTaxRateOption[];
+}
+
 export interface InvoiceFormData {
   kind: InvoiceKind;
   /** Active parties, those matching the kind first. Empty for someone without `accounts.view` (row-level security). */
   parties: InvoicePartyOption[];
   /** Active ledgers with their group path, for the line ledger picker. No class is imposed on a line ledger. */
   ledgers: LedgerOption[];
+  /**
+   * Active items for the item picker (empty without `accounts.view`). `stockLedgersChosen` is false until the company has
+   * chosen its Inventory, cost and adjustment ledgers: item lines are refused until then.
+   */
+  items: InvoiceItemOption[];
+  stockLedgersChosen: boolean;
+  /** The Inventory ledger: it carries stock postings only, so a plain line may not use it. `null` until chosen. */
+  inventoryLedgerId: string | null;
+  /** The company's negative-stock choice (a hint for the on-hand warning; the database decides). */
+  negativeStockAllowed: boolean;
+  /** GST (Phase 4): see `InvoiceGstHints`. */
+  gst: InvoiceGstHints;
   /** The company's Round Off ledger; `null` until chosen (an invoice that needs a round-off is refused until then). */
   roundOff: RoundOffLedger | null;
   years: YearOption[];
@@ -672,15 +925,35 @@ export interface InvoiceFormData {
 }
 
 async function loadParties(tx: Tx, kind: InvoiceKind): Promise<InvoicePartyOption[]> {
-  const rows = await tx.$queryRaw<{ id: string; name: string; code: string | null; party_kind: string }[]>`
-    SELECT l.id::text AS id, l.name, l.code, l.party_kind
+  const rows = await tx.$queryRaw<
+    {
+      id: string;
+      name: string;
+      code: string | null;
+      party_kind: string;
+      gst_state: string | null;
+      gstin: string | null;
+    }[]
+  >`
+    SELECT l.id::text AS id, l.name, l.code, l.party_kind, t.state_code AS gst_state, t.gstin
       FROM app.ledgers l
+      LEFT JOIN app.party_tax_details t ON t.company_id = l.company_id AND t.ledger_id = l.id
      WHERE l.company_id = app.current_company_id() AND l.is_active AND l.party_kind IS NOT NULL
      ORDER BY lower(l.name), l.id`;
   const wanted = DEFAULT_PARTY_KIND[kind];
   const all = rows.flatMap((r): InvoicePartyOption[] =>
     isPartyKind(r.party_kind)
-      ? [{ id: r.id, name: r.name, code: r.code, kind: r.party_kind, matchesKind: r.party_kind === wanted }]
+      ? [
+          {
+            id: r.id,
+            name: r.name,
+            code: r.code,
+            kind: r.party_kind,
+            gstState: r.gst_state,
+            gstin: r.gstin,
+            matchesKind: r.party_kind === wanted,
+          },
+        ]
       : [],
   );
   return [...all.filter((p) => p.matchesKind), ...all.filter((p) => !p.matchesKind)];
@@ -703,6 +976,83 @@ async function loadLedgerOptions(tx: Tx): Promise<LedgerOption[]> {
       JOIN tree t ON t.id = g.id
      WHERE l.company_id = app.current_company_id() AND l.is_active
      ORDER BY lower(l.name), l.id`;
+}
+
+/** Active items with their rates and quantity on hand, for the line picker (at most 1000; the picker filters on the client). */
+async function loadItemOptions(tx: Tx): Promise<InvoiceItemOption[]> {
+  const rows = await tx.$queryRaw<
+    {
+      id: string;
+      name: string;
+      code: string | null;
+      unit: string;
+      sale_rate: string | null;
+      purchase_rate: string | null;
+      on_hand: string;
+      hsn_sac: string | null;
+      default_tax_rate_id: string | null;
+    }[]
+  >`
+    SELECT i.id::text AS id, i.name, i.code, i.unit, i.sale_rate::numeric(18,2)::text AS sale_rate,
+           i.purchase_rate::numeric(18,2)::text AS purchase_rate, coalesce(p.qty, 0)::numeric(18,3)::text AS on_hand,
+           i.hsn_sac, i.default_tax_rate_id::text AS default_tax_rate_id
+      FROM app.items i
+      LEFT JOIN app.stock_positions p ON p.company_id = i.company_id AND p.item_id = i.id
+     WHERE i.company_id = app.current_company_id() AND i.is_active
+     ORDER BY lower(i.name), i.id
+     LIMIT 1000`;
+  return rows.map((r) => ({
+    id: r.id,
+    name: r.name,
+    code: r.code,
+    unit: r.unit,
+    saleRate: r.sale_rate,
+    purchaseRate: r.purchase_rate,
+    onHand: r.on_hand,
+    hsnSac: r.hsn_sac,
+    defaultTaxRateId: r.default_tax_rate_id,
+  }));
+}
+
+/**
+ * The GST hints of the entry form: is the company Regular with a GSTIN, are its six GST ledgers chosen, which rounding option
+ * applies, and the active rates. Read in the same transaction as the form; the database re-checks everything at save.
+ */
+async function loadGstHints(tx: Tx): Promise<InvoiceGstHints> {
+  const [row] = await tx.$queryRaw<
+    {
+      registration_type: string | null;
+      gstin: string | null;
+      state_code: string | null;
+      ledgers: boolean;
+      rounding: string | null;
+    }[]
+  >`
+    SELECT r.registration_type, r.gstin, r.state_code,
+           EXISTS (SELECT 1 FROM app.gst_settings s WHERE s.company_id = app.current_company_id()) AS ledgers,
+           (SELECT p.tax_rounding FROM app.company_policies p WHERE p.company_id = app.current_company_id()) AS rounding
+      FROM (SELECT 1) one
+      LEFT JOIN app.gst_registration r ON r.company_id = app.current_company_id()`;
+  const rates = await tx.$queryRaw<{ id: string; name: string; rate_percent: string }[]>`
+    SELECT t.id::text AS id, t.name, t.rate_percent::numeric(6,3)::text AS rate_percent
+      FROM app.tax_rates t
+     WHERE t.company_id = app.current_company_id() AND t.is_active
+     ORDER BY t.rate_percent, lower(t.name), t.id`;
+  const rounding = row?.rounding ?? null;
+  return {
+    enabled: row?.registration_type === "regular" && row.gstin !== null,
+    companyState: row?.state_code ?? null,
+    ledgersChosen: row?.ledgers ?? false,
+    taxRounding: isTaxRounding(rounding) ? rounding : "invoice_total_only",
+    rates: rates.map((r) => ({ id: r.id, name: r.name, ratePercent: r.rate_percent })),
+  };
+}
+
+async function loadStockHints(tx: Tx): Promise<{ inventoryLedgerId: string | null; negativeStockAllowed: boolean }> {
+  const [row] = await tx.$queryRaw<{ inventory: string | null; negative: string | null }[]>`
+    SELECT (SELECT s.inventory_ledger_id::text FROM app.stock_settings s WHERE s.company_id = app.current_company_id()) AS inventory,
+           (SELECT p.negative_stock FROM app.company_policies p WHERE p.company_id = app.current_company_id()) AS negative`;
+  return { inventoryLedgerId: row?.inventory ?? null, negativeStockAllowed: row?.negative === "allowed" };
 }
 
 async function loadRoundOff(tx: Tx): Promise<RoundOffLedger | null> {
@@ -731,10 +1081,16 @@ export async function getInvoiceFormData(
     >`
       SELECT id::text AS id, label, start_date::text AS start_date, end_date::text AS end_date, status
         FROM app.financial_years WHERE company_id = app.current_company_id() ORDER BY start_date DESC`;
+    const hints = await loadStockHints(tx);
     return {
       kind,
       parties: await loadParties(tx, kind),
       ledgers: await loadLedgerOptions(tx),
+      items: await loadItemOptions(tx),
+      stockLedgersChosen: hints.inventoryLedgerId !== null,
+      inventoryLedgerId: hints.inventoryLedgerId,
+      negativeStockAllowed: hints.negativeStockAllowed,
+      gst: await loadGstHints(tx),
       roundOff: await loadRoundOff(tx),
       years: years.map((y) => ({
         id: y.id,
@@ -830,7 +1186,15 @@ async function run<S extends z.ZodType, T>(
 /** The lines in the shape the database function reads: quantities and rates stay decimal STRINGS (never JSON numbers). */
 function linesJson(input: SaveInvoiceInput): string {
   return JSON.stringify(
-    input.lines.map((l) => ({ description: l.description, quantity: l.quantity, rate: l.rate, ledger_id: l.ledgerId })),
+    input.lines.map((l) => ({
+      description: l.description,
+      quantity: l.quantity,
+      rate: l.rate,
+      ledger_id: l.ledgerId,
+      item_id: l.itemId,
+      tax_rate_id: l.taxRateId,
+      hsn_sac: l.hsnSac,
+    })),
   );
 }
 
@@ -838,7 +1202,7 @@ async function saveIn(tx: Tx, input: SaveInvoiceInput): Promise<string> {
   const rows = await tx.$queryRaw<{ id: string }[]>`
     SELECT app.save_invoice_draft(${input.id}::uuid, ${input.kind}::text, ${input.partyId}::uuid, ${input.date}::date,
                                   ${input.dueDate}::date, ${input.partyReference}::text, ${input.notes}::text,
-                                  ${linesJson(input)}::jsonb, ${input.idempotencyKey}::text)::text AS id`;
+                                  ${linesJson(input)}::jsonb, ${input.idempotencyKey}::text, ${input.placeOfSupply}::text)::text AS id`;
   return rows[0]!.id;
 }
 
@@ -848,8 +1212,12 @@ async function saveIn(tx: Tx, input: SaveInvoiceInput): Promise<string> {
  * with more than two decimals is refused, never rounded. Repeating the same `idempotencyKey` returns the draft the first
  * call created. Needs `vouchers.create`. Returns the voucher id.
  *
- * `raw`: `{ id?: string | null, kind: "sales" | "purchase", partyId, date, dueDate?, partyReference?, notes?,
- *           lines: { description, quantity, rate, ledgerId }[] (1..100), idempotencyKey? }`.
+ * `raw`: `{ id?: string | null, kind: "sales" | "purchase", partyId, date, dueDate?, partyReference?, notes?, placeOfSupply?,
+ *           lines: { description, quantity, rate, ledgerId?, itemId?, taxRateId?, hsnSac? }[] (1..100), idempotencyKey? }`.
+ *           An item line of a purchase bill needs no ledger (it is posted to the Inventory ledger); a plain line always does.
+ *           GST (Phase 4): `taxRateId` (a rate of this company; none = untaxed) and `placeOfSupply` (a two-digit state code;
+ *           none = the party's state, else the company's) only take effect when the company is Regular with a GSTIN and its
+ *           six GST ledgers are chosen; otherwise a line with a rate is refused (`kg_gst_not_registered`).
  */
 export async function saveInvoiceDraft(
   user: VerifiedUser,
@@ -946,6 +1314,11 @@ export interface AgeingReport {
   totals: { balance: string; outstanding: string; earlier: string; buckets: Record<AgeBucket, string> };
   /** The sentence the screen must show: payments are matched to the oldest invoices first. */
   rule: string;
+  /**
+   * A live credit note (receivables) or debit note (payables) dated on or before `asOf` exists: the invoices above are shown
+   * at their total LESS those notes (D-068), and the screen says so in one extra sentence. `false` (or absent) with no notes.
+   */
+  notesApplied?: boolean;
 }
 
 /**
@@ -981,13 +1354,18 @@ export async function getAgeing(
     );
 
     const parties: AgeingParty[] = [];
+    const openByParty = groupByParty(open);
     for (const ledger of ledgers) {
       const balance = naturalBalance(kind, net.get(ledger.id));
       const allocation = allocateOldestFirst({
         balance: balance.toString(),
-        invoices: open
-          .filter((o) => o.party_id === ledger.id)
-          .map((o) => ({ id: o.id, number: o.number, date: o.date, dueDate: o.due_date, total: o.total })),
+        invoices: (openByParty.get(ledger.id) ?? []).map((o) => ({
+          id: o.id,
+          number: o.number,
+          date: o.date,
+          dueDate: o.due_date,
+          total: o.total,
+        })),
         asOf,
       });
       const outstanding = allocation.invoices.filter(
@@ -1017,6 +1395,17 @@ export async function getAgeing(
       });
     }
 
+    const [notes] = await tx.$queryRaw<{ applied: boolean }[]>`
+      SELECT EXISTS (
+        SELECT 1 FROM app.credit_debit_notes n
+          JOIN app.vouchers nv ON nv.company_id = n.company_id AND nv.id = n.voucher_id
+         WHERE n.company_id = app.current_company_id() AND n.kind = ${kind === "sales" ? "credit_note" : "debit_note"}::text
+           AND nv.status = 'posted' AND nv.voucher_date <= ${asOf}::date
+           AND NOT EXISTS (
+                 SELECT 1 FROM app.voucher_reversals nr
+                   JOIN app.vouchers nrv ON nrv.company_id = nr.company_id AND nrv.id = nr.reversal_id
+                  WHERE nr.company_id = nv.company_id AND nr.original_id = nv.id AND nrv.voucher_date <= ${asOf}::date)
+      ) AS applied`;
     const sum = (pick: (p: AgeingParty) => string): string =>
       Money.sum(parties.map((p) => Money.parse(pick(p)))).toString();
     return {
@@ -1030,6 +1419,7 @@ export async function getAgeing(
         buckets: Object.fromEntries(AGE_BUCKETS.map((b) => [b, sum((p) => p.buckets[b])])) as Record<AgeBucket, string>,
       },
       rule: AGEING_RULE_NOTE,
+      notesApplied: notes?.applied === true,
     };
   });
 }

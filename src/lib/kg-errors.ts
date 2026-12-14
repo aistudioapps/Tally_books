@@ -13,7 +13,7 @@ export const KG_MESSAGES = {
   kg_last_owner: "A company must keep at least one active Owner.",
   kg_self_change: "You cannot change your own membership.",
   kg_invalid_name:
-    "Enter a name of 1 to 200 characters (roles: up to 60; groups and ledgers: up to 100) without control characters.",
+    "Enter a name of 1 to 200 characters (roles: up to 60; groups, ledgers and items: up to 100) without control characters.",
   kg_invalid_legal_name: "The legal name must be at most 200 characters without control characters.",
   kg_invalid_fy_start_month: "Choose a month from January to December.",
   kg_invalid_books_begin_date: "Enter a valid date between 2000 and 2100.",
@@ -78,6 +78,85 @@ export const KG_MESSAGES = {
   kg_mfa_required:
     "Two-step verification is required for your role. Open Account > Two-step verification, then try again.",
   kg_invitation_invalid: "This invitation is not valid for this account, has expired, or has already been used.",
+  kg_fy_not_locked: "The audit report date can be recorded only for a locked financial year. Lock the year first.",
+  kg_invalid_policy: "That is not an allowed choice for this setting.",
+  kg_invalid_retention: "Keep records for a whole number of years, at least 7 and at most 100.",
+  kg_policy_locked:
+    "The year-end treatment cannot be changed once a financial year has been locked or a closing journal exists. The stock valuation method, the negative-stock choice and the Inventory ledger cannot be changed once any stock has been posted.",
+  kg_closing_required:
+    "This company closes its years with a closing journal. Use the Year-end page to close and lock this year.",
+  kg_closing_not_enabled:
+    "This company's year-end treatment is balance forward, so no closing journal is posted. Change the treatment in Settings first.",
+  kg_closing_voucher_protected:
+    "A year-end closing journal cannot be reversed or replaced on its own. Re-open the financial year instead.",
+  kg_invalid_reserves_ledger:
+    "Choose an active ledger of a liability or capital group to receive the profit or loss of the year.",
+  kg_nothing_to_close: "No income or expense ledger has a balance in this year, so there is nothing to close.",
+  kg_drafts_in_year: "Post or discard every draft voucher dated in this year before closing it.",
+  kg_next_year_missing: "Create the next financial year first: it must start the day after this one ends.",
+  kg_too_many_closing_lines:
+    "More than 199 income and expense ledgers have a balance in this year, which is more than one closing journal can hold. Contact support.",
+  // Items and perpetual stock (Phase 3b, D-064).
+  kg_negative_stock:
+    "There is not enough stock for that: it would take an item below zero. Receive the stock first, or allow negative stock in Settings.",
+  kg_stock_ledgers_required:
+    "Choose this company's Inventory, Cost of goods sold and Stock adjustment ledgers first (Settings, Stock ledgers), then try again.",
+  kg_stock_ledger_reserved:
+    "The Inventory ledger carries stock postings only. Use an item line for stock, or choose another ledger.",
+  kg_invalid_stock_ledger:
+    "Inventory must be an active asset ledger and Cost of goods sold an active expense ledger. The Inventory ledger cannot also be used as one of the other two.",
+  kg_invalid_stock_lines:
+    "A stock adjustment needs 1 to 100 lines, each with an item, In or Out, a quantity, and (for stock coming in) a total value.",
+  kg_stock_value_zero:
+    "This adjustment has nothing to post. Stock coming in needs a value, and stock going out needs a known cost.",
+  kg_item_inactive: "An item in this document is inactive. Choose an active item or re-activate it first.",
+  kg_item_in_use: "That item already has stock history, so its unit cannot be changed.",
+  kg_invalid_unit: "A unit is 1 to 10 characters without control characters (for example pcs, kg or box).",
+  // GST on invoices and bills (Phase 4). Working rules, not CA-verified.
+  kg_invalid_registration: "Choose Regular, Composition or Unregistered as the GST registration type.",
+  kg_invalid_state: "Choose a state or union territory from the list (a two-digit GST state code).",
+  kg_invalid_gstin:
+    "A GSTIN is 15 characters in the GSTIN pattern, and its first two digits must be the state code you chose. The check digit is not verified here.",
+  kg_invalid_tax_rate:
+    "A tax rate needs a name of 1 to 40 characters and a percentage from 0 to 100 (up to 3 decimals).",
+  kg_tax_rate_inactive: "A tax rate in this document is inactive. Choose an active rate or re-activate it first.",
+  kg_invalid_hsn: "An HSN or SAC code is 4, 6 or 8 digits.",
+  kg_gst_not_registered:
+    "This company is not set up to charge GST. Set the registration to Regular with a GSTIN (Settings, GST), or remove the tax rates from the lines.",
+  kg_gst_ledgers_required:
+    "Choose this company's GST ledgers first (Settings, GST: output CGST, SGST and IGST, and input CGST, SGST and IGST), then try again.",
+  kg_invalid_gst_ledger:
+    "Output GST ledgers must be active liability ledgers and input GST ledgers active asset ledgers, all six different from each other.",
+  // Quotations, sales orders and purchase orders (Phase 3c): business documents that never post.
+  kg_invalid_document_kind: "Choose a quotation, a sales order or a purchase order.",
+  kg_invalid_document_lines: "A document needs 1 to 100 lines, each with a description, a quantity and a rate.",
+  kg_invalid_valid_until:
+    "Enter a valid-until date between 2000 and 2100, not before the quotation date. Only a quotation has one.",
+  kg_invalid_delivery_date:
+    "Enter a delivery date between 2000 and 2100, not before the order date. Only an order has one.",
+  kg_document_party_kind: "A quotation or a sales order is for a customer, and a purchase order is for a supplier.",
+  kg_document_status: "That is not possible for this document in its current state.",
+  kg_document_immutable: "An issued document cannot be changed. Revise it instead: the original is kept.",
+  kg_document_reason_required: "Cancelling needs a written reason of at least 10 characters.",
+  kg_document_not_expired: "A quotation can be marked expired only after its valid-until date has passed.",
+  kg_revision_exists: "This document already has a revision in progress. Open it, or discard it, first.",
+  kg_already_converted:
+    "An invoice or bill draft was already created from this document. Discard that draft first to create another.",
+  kg_document_ledger_required: "Choose the ledger that the lines of the new invoice or bill are posted to.",
+  kg_document_total_zero: "The total is zero after rounding to the whole rupee. Add or increase a line.",
+  // Credit notes and debit notes (Phase 3d, D-068): structure only, not CA-verified.
+  kg_note_original_unavailable:
+    "The invoice or bill this note answers must be posted and not reversed. A draft, a discarded or a reversed one cannot have a note.",
+  kg_note_date_before_original: "A credit or debit note cannot be dated before the invoice or bill it answers.",
+  kg_note_lines_invalid:
+    "A credit or debit note needs 1 to 100 lines, each answering a line of the original: goods by quantity, or an allowance by amount.",
+  kg_note_exceeds_original:
+    "That is more than is left on the original. The notes together cannot exceed the quantity or the amount of an invoice or bill line.",
+  kg_note_amount_on_stock_line:
+    "A supplier price reduction on stocked goods is not supported yet. Send the goods back by quantity instead.",
+  kg_note_reason_required: "Give a reason of 5 to 200 characters, without control characters.",
+  kg_original_has_notes:
+    "This invoice or bill has credit or debit notes that are not reversed. Reverse the notes first, then reverse the invoice or bill.",
 } as const;
 
 export type KgToken = keyof typeof KG_MESSAGES;

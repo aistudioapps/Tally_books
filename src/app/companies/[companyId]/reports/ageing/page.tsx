@@ -104,6 +104,12 @@ export default async function AgeingPage({
               there is none). Buckets are default presentation choices. This is a presentation convention, not an
               allocation recorded in your books.
             </p>
+            {report?.notesApplied ? (
+              <p className="text-muted-foreground max-w-4xl text-[13px] leading-5" data-testid="ageing-notes">
+                {kind === "sales" ? "Credit notes" : "Debit notes"} reduce the invoice they are against: an invoice is
+                shown at its total less its notes, and one that its notes bring to nothing is not listed.
+              </p>
+            ) : null}
           </div>
 
           {view.empty ? (

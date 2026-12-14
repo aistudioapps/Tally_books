@@ -26,6 +26,8 @@ export interface StatementRow {
   credit: string;
   /** Running balance after this line (opening + lines so far), signed, from the database's window function. */
   balance: string;
+  /** The year-end closing journal of a company on `close_to_reserves`, or the reversal of one (D-061). Absent = false. */
+  isYearEndClosing?: boolean;
 }
 
 /** Sums over the WHOLE period (not only the lines shown), from the database. */
@@ -60,6 +62,8 @@ export interface StatementLine {
   credit: string;
   /** Signed running balance. */
   balance: string;
+  /** Shown as a "Year-end closing" badge. */
+  isYearEndClosing: boolean;
 }
 
 export interface LedgerStatement {
@@ -120,6 +124,7 @@ export function buildStatement(
       debit: r.debit,
       credit: r.credit,
       balance: r.balance,
+      isYearEndClosing: r.isYearEndClosing === true,
     })),
     periodDebit: periodDebit.toString(),
     periodCredit: periodCredit.toString(),

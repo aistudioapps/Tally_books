@@ -151,6 +151,7 @@ afterAll(async () => {
       [ids.companies, ids.users, entity],
     );
     for (const table of [
+      "company_policies",
       "voucher_lines",
       "voucher_reversals",
       "voucher_sequences",

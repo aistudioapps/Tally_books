@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { PageContainer } from "@/components/ui/page-container";
 import { PageHeader } from "@/components/ui/page-header";
-import { getVerifiedUser } from "@/lib/auth/session.next.server";
+import { getVerifiedUser, redirectIfPasswordChangeRequired } from "@/lib/auth/session.next.server";
 import { NewCompanyForm } from "./new-company-form";
 import { WhatHappensNext } from "./what-happens-next";
 
@@ -12,6 +12,7 @@ export const metadata: Metadata = { title: "New company" };
 export default async function NewCompanyPage() {
   const user = await getVerifiedUser();
   if (!user) redirect("/login");
+  redirectIfPasswordChangeRequired(user); // a temporary password must be replaced first (D-062)
   return (
     <PageContainer className="space-y-6">
       <PageHeader

@@ -45,6 +45,8 @@ describe(".gitignore on a case-SENSITIVE filesystem (Linux CI, servers)", () => 
     "customer.DB",
     "prod.DUMP",
     "nightly.BAK",
+    "khata-grid-hosted-20261209T000000Z.kgbak",
+    "copy.KGBAK",
     "ledger.XLSX",
     "ledger.Xls",
     "clients.CSV",

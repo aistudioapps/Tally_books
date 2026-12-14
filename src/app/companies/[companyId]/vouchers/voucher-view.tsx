@@ -49,6 +49,7 @@ export function VoucherDocument({ voucher }: { voucher: VoucherDetail }) {
             reversedBy={voucher.reversedBy}
             reverses={voucher.reverses}
             replaces={voucher.replaces}
+            isYearEndClosing={voucher.isYearEndClosing}
           />
         </Item>
         <Item label="Narration" wide>
@@ -290,6 +291,33 @@ export function CorrectionsCard({
   canCreate: boolean;
 }) {
   if (voucher.status !== "posted") return null;
+  if (voucher.isYearEndClosing) {
+    // The closing journal (and its reversal) is only ever undone by re-opening the year; the database refuses the rest.
+    return (
+      <section
+        id="corrections"
+        aria-labelledby="corrections-heading"
+        className="bg-card scroll-mt-20 rounded-lg border"
+      >
+        <div className="border-b px-4 py-3 sm:px-5">
+          <h2 id="corrections-heading" className="text-[15px] font-semibold">
+            Corrections
+          </h2>
+        </div>
+        <p className="flex items-start gap-2 px-4 py-4 text-sm sm:px-5">
+          <Icon name="info" className="text-info mt-0.5 size-4 shrink-0" />
+          <span>
+            This is a year-end closing journal. It is never edited, reversed or replaced on its own: to undo it, re-open
+            its financial year on the{" "}
+            <Link className="font-medium underline underline-offset-4" href={`/companies/${companyId}/financial-years`}>
+              Financial years
+            </Link>{" "}
+            page, which posts a reversal of it and keeps the original.
+          </span>
+        </p>
+      </section>
+    );
+  }
   const isReversal = voucher.reverses !== null;
   const reversed = voucher.reversedBy !== null;
   const replaced = voucher.replacedBy !== null;

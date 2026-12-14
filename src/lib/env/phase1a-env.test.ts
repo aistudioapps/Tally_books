@@ -25,8 +25,8 @@ describe("INVITATION_DELIVERY (D-039): delivery is disabled unless explicitly, a
     expect(dev({ INVITATION_DELIVERY: "capture" }).INVITATION_DELIVERY).toBe("capture");
     expect(problems(() => prod({ INVITATION_DELIVERY: "capture" }))).toEqual(["INVITATION_DELIVERY:invalid"]);
   });
-  it.each(["smtp", "ses", "sendgrid", "enabled", "true", "1"])(
-    "rejects %s: a real provider needs a new adapter and the owner's approval",
+  it.each(["ses", "sendgrid", "enabled", "true", "1"])(
+    "rejects %s: only a provider with an adapter is accepted (`smtp` has one since D-062; see mail-env.test.ts)",
     (value) => {
       expect(problems(() => dev({ INVITATION_DELIVERY: value }))).toEqual(["INVITATION_DELIVERY:invalid"]);
     },

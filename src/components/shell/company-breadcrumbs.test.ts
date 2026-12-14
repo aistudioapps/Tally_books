@@ -51,8 +51,80 @@ describe("companyCrumbs", () => {
     ]);
   });
 
-  it("keeps the plain Settings label outside the invoices section", () => {
+  it("names the credit and debit note pages (D-068)", () => {
+    expect(crumbs("/credit-notes").map((c) => c.label)).toEqual(["Sharma Traders", "Credit notes"]);
+    expect(crumbs("/credit-notes/new").map((c) => c.label)).toEqual([
+      "Sharma Traders",
+      "Credit notes",
+      "New credit note",
+    ]);
+    expect(crumbs(`/credit-notes/${VOUCHER}`).map((c) => c.label)).toEqual([
+      "Sharma Traders",
+      "Credit notes",
+      "Details",
+    ]);
+    expect(crumbs(`/credit-notes/${VOUCHER}/print`).map((c) => c.label)).toEqual([
+      "Sharma Traders",
+      "Credit notes",
+      "Details",
+      "Print",
+    ]);
+    expect(crumbs("/debit-notes").map((c) => c.label)).toEqual(["Sharma Traders", "Debit notes"]);
+    expect(crumbs("/debit-notes/new").map((c) => c.label)).toEqual(["Sharma Traders", "Debit notes", "New debit note"]);
+    expect(crumbs(`/debit-notes/${VOUCHER}`).map((c) => c.label)).toEqual(["Sharma Traders", "Debit notes", "Details"]);
+  });
+
+  it("names the quotation and order pages", () => {
+    expect(crumbs("/quotations").map((c) => c.label)).toEqual(["Sharma Traders", "Quotations"]);
+    expect(crumbs("/quotations/new").map((c) => c.label)).toEqual(["Sharma Traders", "Quotations", "New quotation"]);
+    expect(crumbs(`/quotations/${VOUCHER}`).map((c) => c.label)).toEqual(["Sharma Traders", "Quotations", "Details"]);
+    expect(crumbs("/sales-orders").map((c) => c.label)).toEqual(["Sharma Traders", "Sales orders"]);
+    expect(crumbs("/sales-orders/new").map((c) => c.label)).toEqual([
+      "Sharma Traders",
+      "Sales orders",
+      "New sales order",
+    ]);
+    expect(crumbs(`/sales-orders/${VOUCHER}/print`).map((c) => c.label)).toEqual([
+      "Sharma Traders",
+      "Sales orders",
+      "Details",
+      "Print",
+    ]);
+    expect(crumbs("/purchase-orders").map((c) => c.label)).toEqual(["Sharma Traders", "Purchase orders"]);
+    expect(crumbs("/purchase-orders/new").map((c) => c.label)).toEqual([
+      "Sharma Traders",
+      "Purchase orders",
+      "New purchase order",
+    ]);
+  });
+
+  it("names the GST settings and the GST working paper", () => {
+    expect(crumbs("/settings/gst").map((c) => c.label)).toEqual(["Sharma Traders", "Settings", "GST"]);
+    expect(crumbs("/reports/gst").map((c) => c.label)).toEqual(["Sharma Traders", "Reports", "GST working paper"]);
+  });
+
+  it("keeps the plain Settings label outside the invoices and stock sections", () => {
     expect(crumbs("/settings").at(-1)).toEqual({ label: "Settings" });
+  });
+
+  it("names the items and stock pages", () => {
+    expect(crumbs("/items").map((c) => c.label)).toEqual(["Sharma Traders", "Items"]);
+    expect(crumbs(`/items/${VOUCHER}`).map((c) => c.label)).toEqual(["Sharma Traders", "Items", "Details"]);
+    expect(crumbs("/stock").map((c) => c.label)).toEqual(["Sharma Traders", "Stock"]);
+    expect(crumbs("/stock/settings").map((c) => c.label)).toEqual(["Sharma Traders", "Stock", "Stock settings"]);
+    expect(crumbs("/stock/adjustments").map((c) => c.label)).toEqual(["Sharma Traders", "Stock", "Stock adjustments"]);
+    expect(crumbs("/stock/adjustments/new").map((c) => c.label)).toEqual([
+      "Sharma Traders",
+      "Stock",
+      "Stock adjustments",
+      "New stock adjustment",
+    ]);
+    expect(crumbs(`/stock/adjustments/${VOUCHER}`).map((c) => c.label)).toEqual([
+      "Sharma Traders",
+      "Stock",
+      "Stock adjustments",
+      "Details",
+    ]);
   });
 
   it("falls back to a readable label for an unknown segment", () => {

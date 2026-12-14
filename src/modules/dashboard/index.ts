@@ -369,7 +369,8 @@ async function loadRecentVouchers(tx: Tx): Promise<RecentVoucher[]> {
   >`
     SELECT v.id::text AS id, v.voucher_type AS type, v.status, v.number, v.voucher_date::text AS date, v.narration,
            coalesce((SELECT sum(l.debit) FROM app.voucher_lines l
-                      WHERE l.company_id = v.company_id AND l.voucher_id = v.id), 0)::numeric(18,2)::text AS total,
+                      WHERE l.company_id = v.company_id AND l.voucher_id = v.id
+                        AND (l.line_kind IN ('normal', 'tax') OR v.voucher_type = 'stock_adjustment')), 0)::numeric(18,2)::text AS total,
            EXISTS (SELECT 1 FROM app.voucher_reversals r
                     WHERE r.company_id = v.company_id AND r.original_id = v.id) AS reversed,
            EXISTS (SELECT 1 FROM app.voucher_reversals r
@@ -404,12 +405,16 @@ async function loadRecentVouchers(tx: Tx): Promise<RecentVoucher[]> {
  * list; the full log has everything.
  */
 async function loadActivity(tx: Tx): Promise<ActivityRow[]> {
+  // `ORDER BY a.id`, not `ORDER BY id`: a bare name in ORDER BY means the OUTPUT column first, and the output column `id` is the
+  // text `a.id::text`, so the unqualified form sorted as TEXT (ids 99999 and 99998 came before 113724: wrong rows, and a sort of
+  // the company's whole log). The company is filtered explicitly so that the (company_id, id DESC) index can serve the newest
+  // rows; row-level security applies on top (`audit.view`, the same company), so no row is added by the explicit filter.
   const rows = await tx.$queryRaw<{ id: string; at: string; source: string; action: string; entity_type: string }[]>`
-    SELECT id::text AS id, to_char(occurred_at AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD HH24:MI') AS at,
-           source, action, entity_type
-      FROM app.audit_log
-     WHERE entity_type <> 'voucher_lines'
-     ORDER BY id DESC
+    SELECT a.id::text AS id, to_char(a.occurred_at AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD HH24:MI') AS at,
+           a.source, a.action, a.entity_type
+      FROM app.audit_log a
+     WHERE a.company_id = app.current_company_id() AND a.entity_type <> 'voucher_lines'
+     ORDER BY a.id DESC
      LIMIT ${RECENT_LIMIT}::int`;
   return rows.map((r) => ({
     id: r.id,

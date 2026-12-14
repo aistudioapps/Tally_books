@@ -5,7 +5,7 @@
  * per-ledger sums PostgreSQL computed (`numeric(18,2)::text`) and does ALL arithmetic with `Money` (INV-07).
  *
  * It reuses `buildTrialBalance` for the tree, so the groups, their order and their subtotals are the Trial Balance's by
- * construction. Only ledgers with posted lines IN the period appear. Stock is not included (inventory is not built);
+ * construction. Only ledgers with posted lines IN the period appear. Stock appears only through its Inventory and Cost of Goods Sold ledgers (no separate closing-stock figure);
  * year-end is "balance forward" (Q-005, owner rule 2026-12-08: no closing entry), so a period's result is simply its own
  * postings; what earlier years earned is shown on the Trial Balance and the Balance Sheet, not here.
  *

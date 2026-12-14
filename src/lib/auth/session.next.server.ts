@@ -1,5 +1,6 @@
 import "server-only";
 import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
 import { cache } from "react";
 import { getServerEnv } from "@/lib/env.server";
 import { logger } from "@/lib/logger.server";
@@ -39,6 +40,23 @@ async function deps(): Promise<SessionDeps> {
  */
 export const getVerifiedUser = cache(async (): Promise<VerifiedUser | null> => resolveVerifiedUser(await deps()));
 
+/**
+ * Verify the session AGAIN with the Auth server, bypassing the per-render cache of `getVerifiedUser`. Server Actions
+ * that change who the user is (a password change that clears the must-change flag) use it to get the CURRENT answer.
+ */
+export async function reverifyUser(): Promise<VerifiedUser | null> {
+  return resolveVerifiedUser(await deps());
+}
+
+/**
+ * A flagged account (D-062: an administrator-issued temporary password) may reach only `/account/password` and
+ * sign-out. Pages that need an ordinary session call this right after verifying the user; the database boundary
+ * (`withUser` / `withTenant`) refuses such a user regardless, this only sends them to the right place.
+ */
+export function redirectIfPasswordChangeRequired(user: VerifiedUser | null): void {
+  if (user?.mustChangePassword) redirect("/account/password");
+}
+
 /** Like `getVerifiedUser` but throws `UnauthenticatedError` (fail closed). */
 export async function requireVerifiedUser(): Promise<VerifiedUser> {
   const user = await getVerifiedUser();
@@ -76,7 +94,8 @@ async function mfaClient() {
   return createMfaClient({ baseUrl: env.AUTH_API_URL, apikey: env.SUPABASE_PUBLISHABLE_KEY });
 }
 
-async function currentAccessToken(): Promise<string | null> {
+/** The user's own access token from the session cookie (for calls to the Auth server on their behalf), or null. */
+export async function currentAccessToken(): Promise<string | null> {
   const d = await deps();
   return d.jar.get(cookieNames(d.isProduction).access) ?? null;
 }
