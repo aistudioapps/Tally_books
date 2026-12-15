@@ -8,7 +8,7 @@ import {
   sessionCookieOptions,
   type SessionCookieOptions,
 } from "./cookies";
-import { issueVerifiedUser, type VerifiedUser } from "./verified-user.server";
+import { issueVerifiedUser, type AssuranceLevel, type VerifiedUser } from "./verified-user.server";
 
 /**
  * Session handling core (D-034). Framework-free: it takes its collaborators as arguments, so the SAME code is
@@ -59,6 +59,11 @@ export interface SessionDeps {
   isProduction: boolean;
   /** Optional structured event sink (event name only; never tokens, e-mail addresses or passwords). */
   log?: (event: string) => void;
+  /**
+   * The assurance level of a session whose token does not carry it (Neon Auth). Called with the user id the Auth server just
+   * confirmed and the session token; absent = the level is read from the token (GoTrue).
+   */
+  assurance?: (userId: string, sessionToken: string) => AssuranceLevel | null;
 }
 
 export interface Tokens {
@@ -79,6 +84,7 @@ export async function verifyAccessToken(
   auth: Pick<AuthPort, "getUser">,
   token: string,
   log?: (event: string) => void,
+  assurance?: SessionDeps["assurance"],
 ): Promise<VerifiedUser | null> {
   if (token.length === 0 || token.length > 8192) return null;
   let result: Awaited<ReturnType<AuthPort["getUser"]>>;
@@ -99,6 +105,7 @@ export async function verifyAccessToken(
       email: user.email ? user.email.trim().toLowerCase() : null,
       emailConfirmed: Boolean(user.email_confirmed_at),
       accessToken: token,
+      ...(assurance ? { aal: assurance(user.id, token) } : {}),
       mustChangePassword: user.app_metadata?.must_change_password === true, // strict boolean (D-062)
       fullName: user.user_metadata?.full_name,
     });
@@ -111,7 +118,7 @@ export async function verifyAccessToken(
 export async function resolveVerifiedUser(deps: SessionDeps): Promise<VerifiedUser | null> {
   const token = deps.jar.get(cookieNames(deps.isProduction).access);
   if (!token) return null;
-  return verifyAccessToken(deps.auth, token, deps.log);
+  return verifyAccessToken(deps.auth, token, deps.log, deps.assurance);
 }
 
 export function writeTokens(jar: CookieJar, isProduction: boolean, tokens: Tokens): void {
@@ -127,6 +134,7 @@ export function clearTokens(jar: CookieJar, isProduction: boolean): void {
   // cookie would survive sign-out. An empty value with Max-Age=0 and the full attribute set is accepted.
   jar.set(names.access, "", expiredCookieOptions(isProduction));
   jar.set(names.refresh, "", expiredCookieOptions(isProduction));
+  jar.set(names.assurance, "", expiredCookieOptions(isProduction));
 }
 
 const credentialsSchema = z.object({
@@ -157,6 +165,8 @@ export async function signInWithPassword(deps: SessionDeps, rawEmail: unknown, r
       refreshToken: session.refresh_token,
       expiresIn: session.expires_in,
     });
+    // A new sign-in is aal1: any earlier two-step token belongs to another session and is dropped.
+    deps.jar.set(cookieNames(deps.isProduction).assurance, "", expiredCookieOptions(deps.isProduction));
     deps.log?.("auth.signin.ok");
     return true;
   } catch {

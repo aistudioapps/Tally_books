@@ -143,6 +143,13 @@ const serverSchema = z.object({
   /** The Auth service-role / secret key used by ONE module for four administrator operations (D-062). Optional: unset =
    *  the in-app account creation is OFF. At least 20 characters. A secret: never echoed, logged or sent to the browser. */
   AUTH_ADMIN_KEY: z.string().min(20).max(2048).optional(),
+  /** Key for the application-held TOTP factor (Neon Auth has no MFA): 32 random bytes, base64 or base64url. It encrypts the stored
+   *  seeds and signs the "this session is two-step verified" token. A secret: never echoed, logged or sent to the browser.
+   *  Unset = two-step verification is OFF for Neon Auth (enrolment and verification fail closed). Rotation: see docs/runbooks. */
+  MFA_ENCRYPTION_KEY: z
+    .string()
+    .refine((value) => Buffer.from(value, "base64url").length === 32)
+    .optional(),
   /** Outgoing e-mail through ANY SMTP relay (D-062); all optional, empty = unset = no e-mail. Rules across variables are in
    *  ./mail-env.ts (host needs a sender, user and password together, production TLS and no local relay). */
   SMTP_HOST: z.string().refine(isSmtpHost).optional(),
@@ -183,6 +190,8 @@ export interface ServerEnv {
   readonly PLATFORM_ADMIN_EMAILS: readonly string[];
   /** The Auth admin key, or undefined (feature off). Read ONLY by src/lib/auth/admin-api.server.ts (structural test). */
   readonly AUTH_ADMIN_KEY: string | undefined;
+  /** The TOTP encryption/signing key, or undefined (application-held two-step verification off). Read ONLY by mfa-crypto.server.ts. */
+  readonly MFA_ENCRYPTION_KEY: string | undefined;
   /** Outgoing mail (D-062). `SMTP_HOST` undefined = e-mail is not configured. */
   readonly SMTP_HOST: string | undefined;
   readonly SMTP_PORT: number;
@@ -218,6 +227,11 @@ export function parseServerEnv(source: EnvSource): ServerEnv {
     const value = source[key];
     raw[key] = value === undefined || value.trim() === "" ? undefined : value;
   }
+  // A platform integration (the Neon integration on Vercel) can own `DATABASE_URL` and put its OWNER-role value back at every
+  // deploy, which this schema then rightly refuses. `APP_DATABASE_URL`, when set, is the runtime URL and takes precedence;
+  // it is validated exactly like `DATABASE_URL` and reported under that name.
+  const override = source.APP_DATABASE_URL;
+  if (override !== undefined && override.trim() !== "") raw.DATABASE_URL = override;
 
   const issues: EnvIssue[] = [];
   const parsed = serverSchema.safeParse(raw);
@@ -254,6 +268,7 @@ export function parseServerEnv(source: EnvSource): ServerEnv {
     LOG_RETENTION_DAYS,
     PLATFORM_ADMIN_EMAILS,
     AUTH_ADMIN_KEY,
+    MFA_ENCRYPTION_KEY,
     SMTP_HOST,
     SMTP_PORT,
     SMTP_SECURE,
@@ -275,6 +290,7 @@ export function parseServerEnv(source: EnvSource): ServerEnv {
     PLATFORM_ADMIN_EMAILS:
       PLATFORM_ADMIN_EMAILS === undefined ? Object.freeze([]) : (parsePlatformAdminEmails(PLATFORM_ADMIN_EMAILS) ?? []),
     AUTH_ADMIN_KEY,
+    MFA_ENCRYPTION_KEY,
     SMTP_HOST,
     SMTP_PORT: parseSmtpPort(SMTP_PORT) ?? DEFAULT_SMTP_PORT,
     SMTP_SECURE: SMTP_SECURE === "true",

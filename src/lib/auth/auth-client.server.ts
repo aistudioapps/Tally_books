@@ -1,5 +1,7 @@
 import "server-only";
+import { AuthClient } from "@supabase/auth-js";
 import { getServerEnv } from "@/lib/env.server";
+import { createNeonHttp, isNeonAuthUrl, readJson, sessionCookieValue, type NeonHttp } from "./neon-http.server";
 import type { AuthPort, AuthSessionData, AuthUser } from "./session.server";
 
 /**
@@ -13,9 +15,7 @@ import type { AuthPort, AuthSessionData, AuthUser } from "./session.server";
  * Neon Auth also rejects server-side calls without a valid `Origin` ("Missing or null Origin"). The origin must be one
  * of the project's trusted origins: set APP_ORIGIN to the public URL of the deployment (localhost for development).
  */
-const NEON_SESSION_COOKIE = "__Secure-neon-auth.session_token";
 const DEFAULT_SESSION_SECONDS = 3600;
-const REQUEST_TIMEOUT_MS = 15_000;
 
 function mapUser(raw: Record<string, unknown> | null | undefined): AuthUser | null {
   if (!raw || typeof raw.id !== "string") return null;
@@ -33,42 +33,26 @@ function secondsUntil(expiresAt: unknown): number {
   return Number.isFinite(ms) ? Math.max(0, Math.floor(ms / 1000)) : DEFAULT_SESSION_SECONDS;
 }
 
-/** The signed session value out of the `Set-Cookie` headers of a sign-in response. */
-function sessionCookieValue(headers: Headers): string | undefined {
-  for (const line of headers.getSetCookie()) {
-    const pair = line.split(";")[0] ?? "";
-    const eq = pair.indexOf("=");
-    if (eq > 0 && pair.slice(0, eq).trim() === NEON_SESSION_COOKIE) return pair.slice(eq + 1).trim();
-  }
-  return undefined;
-}
-
-async function readJson(res: Response): Promise<unknown> {
-  try {
-    return await res.json();
-  } catch {
-    return null;
-  }
-}
-
-/** A stateless Neon Auth client for server use that satisfies `AuthPort`. */
+/** A stateless Auth client for server use that satisfies `AuthPort`: Neon Auth when AUTH_API_URL says so, else GoTrue. */
 export function createAuthClient(): AuthPort {
   const env = getServerEnv();
-  const base = env.AUTH_API_URL.replace(/\/+$/, "");
-  const origin = env.APP_ORIGIN ?? "http://localhost:3000";
+  if (!isNeonAuthUrl(env.AUTH_API_URL)) return createSupabaseAuthClient(env);
+  return createNeonAuthClient(createNeonHttp({ baseUrl: env.AUTH_API_URL, origin: env.APP_ORIGIN }));
+}
 
-  function call(path: string, init: { method?: string; cookie?: string; body?: unknown }): Promise<Response> {
-    const headers: Record<string, string> = { Origin: origin, Accept: "application/json" };
-    if (init.cookie !== undefined) headers.Cookie = `${NEON_SESSION_COOKIE}=${init.cookie}`;
-    if (init.body !== undefined) headers["Content-Type"] = "application/json";
-    return fetch(`${base}${path}`, {
-      method: init.method ?? "GET",
-      headers,
-      body: init.body === undefined ? undefined : JSON.stringify(init.body),
-      cache: "no-store",
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    });
-  }
+/** GoTrue (the local test stack and hosted Supabase): the auth-js client satisfies `AuthPort` as it is. */
+function createSupabaseAuthClient(env: ReturnType<typeof getServerEnv>): AuthPort {
+  return new AuthClient({
+    url: env.AUTH_API_URL,
+    headers: env.SUPABASE_PUBLISHABLE_KEY ? { apikey: env.SUPABASE_PUBLISHABLE_KEY } : {},
+    autoRefreshToken: false,
+    persistSession: false,
+    detectSessionInUrl: false,
+  }) as unknown as AuthPort;
+}
+
+function createNeonAuthClient(http: NeonHttp): AuthPort {
+  const call = http.call;
 
   async function getSession(cookie: string) {
     const res = await call("/get-session", { cookie });

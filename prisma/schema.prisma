@@ -24,6 +24,7 @@ model User {
   isActive    Boolean      @default(true) @map("is_active")
   createdAt   DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
   memberships Membership[]
+  totp        UserTotp?
 
   @@map("users")
   @@schema("app")
@@ -920,5 +921,22 @@ model AuthSettings {
   updatedAt    DateTime @default(dbgenerated("clock_timestamp()")) @map("updated_at") @db.Timestamptz(6)
 
   @@map("auth_settings")
+  @@schema("app")
+}
+
+/// Application-held TOTP second factor (one row per user). The seed is stored AES-256-GCM encrypted by the application.
+model UserTotp {
+  userId           String    @id @map("user_id") @db.Uuid
+  secretCiphertext String    @map("secret_ciphertext")
+  /// `pending` until the first code is verified, then `verified` (immutable except the counters, trigger user_totp_guard).
+  status           String    @default("pending")
+  lastUsedStep     BigInt?   @map("last_used_step")
+  failedAttempts   Int       @default(0) @map("failed_attempts")
+  lockedUntil      DateTime? @map("locked_until") @db.Timestamptz(6)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  verifiedAt       DateTime? @map("verified_at") @db.Timestamptz(6)
+  user             User      @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@map("user_totp")
   @@schema("app")
 }

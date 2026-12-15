@@ -2,7 +2,7 @@
 
 import { redirect } from "next/navigation";
 import { getAdminApi } from "@/lib/auth/admin-api.server";
-import { changeOwnPassword, createPasswordClient } from "@/lib/auth/password.server";
+import { changeOwnPassword, createPasswordClientFor } from "@/lib/auth/password.server";
 import { currentAccessToken, getVerifiedUser, reverifyUser } from "@/lib/auth/session.next.server";
 import { provisionUser } from "@/lib/db";
 import { getServerEnv } from "@/lib/env.server";
@@ -35,7 +35,7 @@ export async function changePasswordAction(_previous: PasswordState, formData: F
   const wasFlagged = user.mustChangePassword;
   const outcome = await changeOwnPassword(
     {
-      client: createPasswordClient({ baseUrl: env.AUTH_API_URL, apikey: env.SUPABASE_PUBLISHABLE_KEY }),
+      client: createPasswordClientFor(env),
       releaseAccount: api === null ? null : (userId) => api.clearMustChangePassword(userId),
       log: (event) => logger.info(event),
     },

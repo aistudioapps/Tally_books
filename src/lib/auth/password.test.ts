@@ -74,7 +74,7 @@ describe("changeOwnPassword: the order of the flow", () => {
     expect(order).toEqual(["verify", "update", "others"]);
     expect(release).not.toHaveBeenCalled();
     expect(client.verifyCurrent).toHaveBeenCalledWith("person@example.test", CURRENT);
-    expect(client.updatePassword).toHaveBeenCalledWith(TOKEN, NEXT);
+    expect(client.updatePassword).toHaveBeenCalledWith(TOKEN, NEXT, CURRENT);
     expect(client.signOutOthers).toHaveBeenCalledWith(TOKEN);
   });
 

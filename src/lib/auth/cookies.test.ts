@@ -17,8 +17,8 @@ function jwt(payload: unknown): string {
 
 describe("cookie names and options", () => {
   it("uses the __Host- prefix in production only (requires Secure, Path=/, no Domain)", () => {
-    expect(cookieNames(true)).toEqual({ access: "__Host-kg_at", refresh: "__Host-kg_rt" });
-    expect(cookieNames(false)).toEqual({ access: "kg_at", refresh: "kg_rt" });
+    expect(cookieNames(true)).toEqual({ access: "__Host-kg_at", refresh: "__Host-kg_rt", assurance: "__Host-kg_aal" });
+    expect(cookieNames(false)).toEqual({ access: "kg_at", refresh: "kg_rt", assurance: "kg_aal" });
   });
 
   it("is httpOnly, SameSite=Lax, Path=/, and Secure exactly in production", () => {

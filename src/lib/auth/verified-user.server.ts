@@ -72,6 +72,9 @@ export function issueVerifiedUser(fields: {
   email: string | null;
   emailConfirmed: boolean;
   accessToken?: string | null;
+  /** The assurance level when it is NOT carried by the access token (Neon Auth: the token is an opaque session, the level
+   *  comes from the signed two-step token). Absent = read from the token as before. */
+  aal?: AssuranceLevel | null;
   /** Only the boolean `true` flags the user (the caller reads `app_metadata.must_change_password` strictly); default false. */
   mustChangePassword?: boolean;
   /** The Auth `user_metadata.full_name` as received (any type); normalised by `normalizeDisplayName`. */
@@ -83,7 +86,7 @@ export function issueVerifiedUser(fields: {
     id,
     email: fields.email,
     emailConfirmed: fields.emailConfirmed,
-    aal: decodeAal(fields.accessToken),
+    aal: fields.aal !== undefined ? fields.aal : decodeAal(fields.accessToken),
     mustChangePassword: fields.mustChangePassword === true,
   });
   issued.add(user);

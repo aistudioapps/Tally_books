@@ -12,10 +12,14 @@ export const REFRESH_SKEW_SECONDS = 60;
 export interface CookieNames {
   readonly access: string;
   readonly refresh: string;
+  /** The signed "this session passed two-step verification" token (application-held TOTP, Neon Auth). */
+  readonly assurance: string;
 }
 
 export function cookieNames(isProduction: boolean): CookieNames {
-  return isProduction ? { access: "__Host-kg_at", refresh: "__Host-kg_rt" } : { access: "kg_at", refresh: "kg_rt" };
+  return isProduction
+    ? { access: "__Host-kg_at", refresh: "__Host-kg_rt", assurance: "__Host-kg_aal" }
+    : { access: "kg_at", refresh: "kg_rt", assurance: "kg_aal" };
 }
 
 export interface SessionCookieOptions {

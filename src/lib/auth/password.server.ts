@@ -1,5 +1,6 @@
 import "server-only";
 import { z } from "zod";
+import { createNeonHttp, isNeonAuthUrl, readJson, sessionCookieValue } from "./neon-http.server";
 
 /**
  * Changing your OWN password (D-062), against the Auth service with the user's OWN access token, like
@@ -95,7 +96,75 @@ export function createPasswordClient(config: PasswordClientConfig) {
   };
 }
 
-export type PasswordClient = ReturnType<typeof createPasswordClient>;
+export interface PasswordClient {
+  /** Prove the person knows their current password; the throw-away session this creates is ended at once. */
+  verifyCurrent(email: string, password: string): Promise<void>;
+  /** Set a new password with the user's own token. Neon Auth re-checks `currentPassword` itself; GoTrue ignores it. */
+  updatePassword(token: string, newPassword: string, currentPassword?: string): Promise<void>;
+  /** End every session of this user EXCEPT the one that owns `token`. */
+  signOutOthers(token: string): Promise<void>;
+}
+
+export interface NeonPasswordClientConfig {
+  /** AUTH_API_URL of the Neon Auth project. */
+  baseUrl: string;
+  /** APP_ORIGIN (a trusted origin of the Neon Auth project). */
+  origin?: string | undefined;
+  fetchImpl?: typeof fetch;
+}
+
+/**
+ * The same three operations against Neon Auth (Better Auth). The user's "token" is the signed session cookie value
+ * (see ./neon-http.server.ts); every failure is the one generic PasswordError.
+ */
+export function createNeonPasswordClient(config: NeonPasswordClientConfig): PasswordClient {
+  const http = createNeonHttp(config);
+
+  async function ok(path: string, init: Parameters<typeof http.call>[1]): Promise<Response> {
+    let response: Response;
+    try {
+      response = await http.call(path, init);
+    } catch {
+      throw new PasswordError();
+    }
+    if (!response.ok) throw new PasswordError();
+    return response;
+  }
+
+  return {
+    async verifyCurrent(email, password) {
+      const response = await ok("/sign-in/email", { method: "POST", body: { email, password } });
+      const cookie = sessionCookieValue(response.headers);
+      if (!cookie || z.string().min(20).max(4096).safeParse(cookie).success === false) throw new PasswordError();
+      await readJson(response);
+      await ok("/sign-out", { method: "POST", cookie, body: {} }).catch(() => undefined);
+    },
+
+    async updatePassword(token, newPassword, currentPassword) {
+      if (!currentPassword) throw new PasswordError();
+      await ok("/change-password", {
+        method: "POST",
+        cookie: token,
+        body: { newPassword, currentPassword, revokeOtherSessions: false },
+      });
+    },
+
+    async signOutOthers(token) {
+      await ok("/revoke-other-sessions", { method: "POST", cookie: token, body: {} });
+    },
+  };
+}
+
+/** The password client for the Auth server `AUTH_API_URL` points at (Neon Auth, or GoTrue). */
+export function createPasswordClientFor(env: {
+  AUTH_API_URL: string;
+  APP_ORIGIN?: string | undefined;
+  SUPABASE_PUBLISHABLE_KEY?: string | undefined;
+}): PasswordClient {
+  return isNeonAuthUrl(env.AUTH_API_URL)
+    ? createNeonPasswordClient({ baseUrl: env.AUTH_API_URL, origin: env.APP_ORIGIN })
+    : createPasswordClient({ baseUrl: env.AUTH_API_URL, apikey: env.SUPABASE_PUBLISHABLE_KEY });
+}
 
 export interface PasswordInput {
   current: string;
@@ -154,7 +223,7 @@ export async function changeOwnPassword(
 
   try {
     await deps.client.verifyCurrent(subject.email, input.current);
-    await deps.client.updatePassword(subject.accessToken, input.next);
+    await deps.client.updatePassword(subject.accessToken, input.next, input.current);
   } catch {
     deps.log?.("auth.password.change_failed");
     return { ok: false, reason: "failed" };

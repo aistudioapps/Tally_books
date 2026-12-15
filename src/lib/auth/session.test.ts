@@ -224,10 +224,12 @@ describe("signInWithPassword", () => {
   it("success: writes httpOnly cookies and returns true", async () => {
     const { jar, sets } = fakeJar();
     expect(await signInWithPassword(deps(fakeAuth(), jar), "  Alice@Example.test ", SECRET_PASSWORD)).toBe(true);
-    expect(sets.map((s) => s.name)).toEqual([names.access, names.refresh]);
+    // The two session cookies, then the two-step token cleared: a new sign-in is always aal1.
+    expect(sets.map((s) => s.name)).toEqual([names.access, names.refresh, names.assurance]);
     for (const s of sets) expect(s.options).toMatchObject({ httpOnly: true, sameSite: "lax", path: "/" });
     expect(sets[0]!.options.maxAge).toBe(3600);
     expect(sets[1]!.options.maxAge).toBe(14 * 24 * 3600);
+    expect(sets[2]).toMatchObject({ value: "", options: { maxAge: 0 } });
   });
 
   it("sends a normalised e-mail and the password unchanged to the Auth server", async () => {
@@ -356,9 +358,9 @@ describe("token cookie helpers", () => {
   });
 
   it("clearTokens re-sets the cookies with the FULL attribute set, Secure in production (a bare delete is ignored for __Host- cookies)", () => {
-    const { jar, sets } = fakeJar({ "__Host-kg_at": "a", "__Host-kg_rt": "r" });
+    const { jar, sets } = fakeJar({ "__Host-kg_at": "a", "__Host-kg_rt": "r", "__Host-kg_aal": "v1.1.x" });
     clearTokens(jar, true);
-    expect(sets.map((s) => s.name)).toEqual(["__Host-kg_at", "__Host-kg_rt"]);
+    expect(sets.map((s) => s.name)).toEqual(["__Host-kg_at", "__Host-kg_rt", "__Host-kg_aal"]);
     for (const s of sets) {
       expect(s.value).toBe("");
       expect(s.options).toEqual({
